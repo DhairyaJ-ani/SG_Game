@@ -87,12 +87,65 @@ io.on('connection', (socket) => {
                 assignRoles(game.players);
                 game.state = 'playing';
                 game.presidentIndex = Math.floor(Math.random() * game.players.length);
+                game.chancellorId = game.players[0].id; // Mock chancellor for instant testing
+                game.phase = 'legislative_president';
                 await game.save();
                 io.to(roomId).emit('game_update', game);
             }
         } catch(err) {
             console.error(err);
         }
+    });
+
+    socket.on('draw_policies', async (roomId) => {
+        try {
+            const game = await Game.findOne({ roomId });
+            if (game && game.phase === 'legislative_president') {
+                if(game.deck.length < 3) {
+                    game.deck.push(...game.discard);
+                    game.discard = [];
+                    game.deck.sort(() => Math.random() - 0.5);
+                }
+                game.presidentCards = game.deck.splice(0, 3);
+                await game.save();
+                io.to(roomId).emit('game_update', game);
+            }
+        } catch (err) { console.error(err); }
+    });
+
+    socket.on('president_discard', async ({roomId, cardIndex}) => {
+        try {
+            const game = await Game.findOne({ roomId });
+            if (game && game.phase === 'legislative_president') {
+                const discarded = game.presidentCards.splice(cardIndex, 1)[0];
+                game.discard.push(discarded);
+                game.chancellorCards = [...game.presidentCards];
+                game.presidentCards = [];
+                game.phase = 'legislative_chancellor';
+                await game.save();
+                io.to(roomId).emit('game_update', game);
+            }
+        } catch (err) { console.error(err); }
+    });
+
+    socket.on('chancellor_discard', async ({roomId, cardIndex}) => {
+        try {
+            const game = await Game.findOne({ roomId });
+            if (game && game.phase === 'legislative_chancellor') {
+                const discarded = game.chancellorCards.splice(cardIndex, 1)[0];
+                game.discard.push(discarded);
+                
+                const enacted = game.chancellorCards[0];
+                if(enacted === 'liberal') game.liberalPolicies++;
+                else game.fascistPolicies++;
+                
+                game.chancellorCards = [];
+                game.phase = 'legislative_president';
+                game.presidentIndex = (game.presidentIndex + 1) % game.players.length;
+                await game.save();
+                io.to(roomId).emit('game_update', game);
+            }
+        } catch (err) { console.error(err); }
     });
 
     socket.on('disconnect', () => {

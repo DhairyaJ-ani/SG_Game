@@ -20,6 +20,9 @@ const gameSchema = new mongoose.Schema({
   fascistPolicies: { type: Number, default: 0 },
   liberalPolicies: { type: Number, default: 0 },
   electionTracker: { type: Number, default: 0 },
+  phase: { type: String, default: 'legislative_president' },
+  presidentCards: [String],
+  chancellorCards: [String],
 });
 
 module.exports = mongoose.model('Game', gameSchema);
