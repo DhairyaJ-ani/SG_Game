@@ -247,6 +247,9 @@ test('nomination: president-only, alive+in-game targets, term limits at 7 seats'
   assertRejected(game, () => actions.nominateChancellor(game, 'p0', { chancellorId: 'ghost' }), actions.ERR.NOT_IN_GAME, 'unknown target');
   assertRejected(game, () => actions.nominateChancellor(game, 'p0', {}), actions.ERR.INVALID_PAYLOAD, 'missing chancellorId');
   assertRejected(game, () => actions.nominateChancellor(game, 'p0', { chancellorId: 42 }), actions.ERR.INVALID_PAYLOAD, 'non-string chancellorId');
+  // Self-nomination is FORBIDDEN (review ruling 2026-12-23): the sitting
+  // President may not nominate themself as Chancellor, at any player count.
+  assertRejected(game, () => actions.nominateChancellor(game, 'p0', { chancellorId: 'p0' }), actions.ERR.NOT_ELIGIBLE, 'president nominates themself');
 
   // Round 1 succeeds: p0 (President) elects p1 as Chancellor.
   assert.equal(nominate(game, 1).ok, true);
@@ -586,7 +589,10 @@ test('veto: locked before the 5th Fascist policy; both-accept vetoes the governm
   let res = actions.castVetoVote(game, 'p0', { accept: true });
   assert.equal(res.ok, true);
   assert.equal(res.vetoPending, true, 'one decision in -> waiting');
-  // Chancellor cannot double-vote; a stranger cannot vote at all.
+  // A veto STRICTLY requires two distinct actors (self-nomination is banned,
+  // so President p0 and Chancellor p1 are necessarily different players):
+  // the President's vote alone only pends the window, and the same actor
+  // cannot fill the other seat. A stranger cannot vote at all.
   assertRejected(game, () => actions.castVetoVote(game, 'p0', { accept: false }), actions.ERR.VETO_ALREADY_VOTED, 'president double veto vote');
   assertRejected(game, () => actions.castVetoVote(game, 'p5', { accept: true }), actions.ERR.NOT_YOUR_TURN, 'stranger veto vote');
 
@@ -830,8 +836,10 @@ test('special election: resume-from-caller also applies on SUCCESS and on CHAOS 
   assert.equal(nominate(game, 7).ok, true);
   assert.equal(voteAll(game, false).ok, true);
   // Round 3 fails -> tracker 3 -> Chaos; presidency continues normal rotation.
+  // NB: the sitting President here is p2, so the nominee must be SOMEONE ELSE
+  // (self-nomination is forbidden — review ruling 2026-12-23).
   game.deck = ['liberal'].concat(game.deck.slice(1));
-  assert.equal(nominate(game, 2).ok, true);
+  assert.equal(nominate(game, 3).ok, true);
   const res = voteAll(game, false);
   assert.equal(res.chaos, true);
   assert.equal(game.phase, 'nominating');

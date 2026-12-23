@@ -165,9 +165,21 @@ function effectivePresidentId(game) {
 // EXCEPT the special case: when exactly 5 players are alive, only the most
 // recently elected CHANCELLOR is ineligible (the last elected President MAY be
 // renominated). Term limits only ever restrict Chancellor nominations.
+//
+// SELF-NOMINATION IS FORBIDDEN (review ruling, 2026-12-23): the canonical
+// Secret Hitler rule is that the President nominates one OTHER player as
+// Chancellor candidate. SRS.md never stated this explicitly (a spec gap), so
+// the sitting President is excluded from eligibility HERE, at EVERY player
+// count — including the 5-alive special case, which lifts only the TERM
+// LIMITS, never the self-nomination ban.
 function isChancellorEligible(game, playerId) {
   const p = findPlayer(game, playerId);
   if (!p || !p.isAlive) return false;
+  // The sitting President may never be nominated as Chancellor. (When the
+  // pointer sits on a dead player, effectivePresidentId returns the living
+  // player who is ACTING as President — that player is equally barred, which
+  // stays consistent with nominateChancellor's actor gate.)
+  if (playerId === effectivePresidentId(game)) return false;
   const fiveAliveSpecialCase = livingCount(game) === 5;
   if (playerId === game.lastElectedChancellorId) return false;
   if (!fiveAliveSpecialCase && playerId === game.lastElectedPresidentId) return false;

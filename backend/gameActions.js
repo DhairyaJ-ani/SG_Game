@@ -423,15 +423,10 @@ function castVetoVote(game, actorPlayerId, payload) {
     return fail(ERR.VETO_FAILED, 'the veto has already failed for this government');
   }
 
-  if (isPresident && isChancellor) {
-    // Edge case: the President nominated themSELF (legal in Secret Hitler), so
-    // ONE person holds both sides of the veto. Their single vote decides BOTH
-    // seats at once — otherwise the veto window (which waits indefinitely,
-    // ruling A2) would deadlock forever: the first vote would mark this player
-    // as "already voted" and the other seat could never be cast.
-    game.presidentVetoVote = payload.accept;
-    game.chancellorVetoVote = payload.accept;
-  } else if (isPresident) {
+  // Self-nomination is forbidden (gameLogic.isChancellorEligible), so the
+  // President and Chancellor are ALWAYS two distinct players: a veto requires
+  // two independent cast_veto_vote calls, one per seat, full stop.
+  if (isPresident) {
     if (game.presidentVetoVote !== null) return fail(ERR.VETO_ALREADY_VOTED, 'you already decided the veto');
     game.presidentVetoVote = payload.accept;
   } else {

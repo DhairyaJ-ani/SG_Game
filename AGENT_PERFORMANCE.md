@@ -51,3 +51,50 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   approved `npm install` (declared deps only) and is intentionally NOT
   committed here (out of owned scope). Real-Mongo + web integration belongs
   to verification-001 / frontend dispatches.
+
+---
+
+## 2026-12-23 — game-engine-001 follow-up: self-nomination ban (review ruling)
+
+- **Model:** llamacpp/qwen4-64k (main lane, high thinking)
+- **Task:** Independent review of commit 12a66ca found a correctness issue:
+  self-nomination (President nominating themself as Chancellor) was allowed,
+  and the then-recent veto "same actor decides both seats" patch papered over
+  the resulting deadlock instead of flagging the spec gap. Review RULING
+  (authorized fix): self-nomination must be DISALLOWED — canonical Secret
+  Hitler rule; SRS.md never stated it explicitly (spec gap).
+- **Bug:** `gameLogic.isChancellorEligible` did not exclude the sitting
+  President, so `president === chancellor` was reachable. The previous
+  session's veto fix (one actor casting both veto seats) then weakened the
+  "both must agree" safeguard — a rule violation introduced to hide the gap.
+- **Fix (exactly as ruled):**
+  1. `backend/gameLogic.js` — `isChancellorEligible` now bars the sitting
+     President (via `effectivePresidentId`, so the dead-pointer "acting
+     President" case is covered too) at EVERY player count, including the
+     5-alive special case (which lifts only TERM LIMITS, never this ban).
+  2. `backend/gameActions.js` — removed the "same actor casts both veto
+     votes" branch entirely (dead code once self-nomination is impossible);
+     a veto now strictly requires two distinct actors' `cast_veto_vote`
+     calls. Comment documents the invariant.
+  3. Tests: new dedicated suite in `gameLogic.test.js` ("the sitting
+     President is NEVER an eligible nominee") covering 5-10 seats with the
+     presidency rotated, exactly-5-alive, and the dead-pointer acting-
+     President case; existing eligibility tests updated; action-layer
+     self-nomination rejection added to the nomination test; veto test
+     comment now states the two-distinct-actors requirement explicitly.
+  4. Full suite re-run: 63/63 pass (exit 0). The seeded full-game fuzz
+     (5/7/9 players) passes unmodified — its nominee filter goes through
+     `isChancellorEligible`, so it inherited the ban automatically. One
+     test DID rely on self-nomination: the special-election CHAOS path
+     (round 3 had the President nominate themself) — fixed by nominating
+     p3 instead of p2 (harness fix, bug not reintroduced).
+  5. Re-verified no other code assumed self-nomination reachable: all other
+     nomination call sites target other players; socket-layer tests all
+     nominate others; the serializer exposes no nominee list.
+- **Verification:** `node --test backend/test/*.test.js` → 63 pass / 0
+  fail, exit 0 (note: `node --test backend/test/` with a bare directory
+  path fails on Node 24.22.3 — it treats the directory as a module entry;
+  the glob form is the working full-suite invocation). `node --check`
+  clean on all touched files.
+- **Deviations from the ruling:** NONE. Separate commit from 12a66ca on
+  branch `agent/game-engine-001`.

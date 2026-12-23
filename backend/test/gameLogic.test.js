@@ -150,12 +150,15 @@ test('effectivePresidentId: returns the player at the pointer, defensively skips
 // ============================================================================
 
 test('isChancellorEligible: term limits + 5-living special case + dead players', () => {
-  // No term limits yet: everyone eligible.
+  // No term limits yet: everyone except the SITTING PRESIDENT is eligible.
   let game = mkGame(7, null);
-  assert.ok(game.players.every((p) => logic.isChancellorEligible(game, p.id)));
+  assert.equal(game.presidentIndex, 0);
+  assert.equal(logic.isChancellorEligible(game, 'p0'), false, 'self-nomination forbidden');
+  assert.ok(game.players.slice(1).every((p) => logic.isChancellorEligible(game, p.id)));
 
   // 7 players: last elected President AND Chancellor both ineligible.
   game = mkGame(7, null, { lastElectedPresidentId: 'p1', lastElectedChancellorId: 'p2' });
+  assert.equal(logic.isChancellorEligible(game, 'p0'), false, 'sitting President still barred');
   assert.equal(logic.isChancellorEligible(game, 'p1'), false);
   assert.equal(logic.isChancellorEligible(game, 'p2'), false);
   assert.equal(logic.isChancellorEligible(game, 'p3'), true);
@@ -175,11 +178,56 @@ test('isChancellorEligible: term limits + 5-living special case + dead players',
   game.players[4].isAlive = false;
   assert.equal(logic.isChancellorEligible(game, 'p4'), false);
 
-  // Chaos reset (both fields nulled) -> everyone eligible again.
+  // Chaos reset (both fields nulled) -> everyone EXCEPT the sitting President
+  // is eligible again.
   game = mkGame(7, null, { lastElectedPresidentId: 'p1', lastElectedChancellorId: 'p2' });
   game.lastElectedPresidentId = null;
   game.lastElectedChancellorId = null;
-  assert.ok(game.players.every((p) => logic.isChancellorEligible(game, p.id)));
+  assert.equal(logic.isChancellorEligible(game, 'p0'), false, 'chaos reset never lifts the self-nomination ban');
+  assert.ok(game.players.slice(1).every((p) => logic.isChancellorEligible(game, p.id)));
+});
+
+test('isChancellorEligible: the sitting President is NEVER an eligible nominee (review ruling 2026-12-23)', () => {
+  // Every legal player count, with the presidency rotated to a different
+  // seat each time: the effective President must be excluded even when no
+  // term limits apply at all.
+  for (let count = 5; count <= 10; count++) {
+    const game = mkGame(count, null, { presidentIndex: count - 1 }); // last seat is President
+    const presidentId = logic.effectivePresidentId(game);
+    assert.equal(presidentId, `p${count - 1}`);
+    assert.equal(logic.isChancellorEligible(game, presidentId), false, `self-nomination at ${count} seats`);
+    assert.ok(
+      game.players.filter((p) => p.id !== presidentId).every((p) => logic.isChancellorEligible(game, p.id)),
+      `everyone but the President eligible at ${count} seats`
+    );
+  }
+
+  // EXACTLY 5 alive: the 5-alive special case lifts only the TERM LIMITS —
+  // the self-nomination ban still applies, and it applies even when the
+  // President also happens to be the last elected President.
+  const g5 = mkGame(7, null, {
+    presidentIndex: 2,
+    lastElectedPresidentId: 'p2',
+    lastElectedChancellorId: 'p3',
+  });
+  g5.players[5].isAlive = false;
+  g5.players[6].isAlive = false;
+  assert.equal(logic.livingCount(g5), 5);
+  assert.equal(logic.effectivePresidentId(g5), 'p2');
+  assert.equal(logic.isChancellorEligible(g5, 'p2'), false, '5-alive: President still cannot nominate themself');
+  assert.equal(logic.isChancellorEligible(g5, 'p3'), false, '5-alive: last elected Chancellor still limited');
+  assert.equal(logic.isChancellorEligible(g5, 'p0'), true);
+  assert.equal(logic.isChancellorEligible(g5, 'p1'), true);
+  assert.equal(logic.isChancellorEligible(g5, 'p4'), true);
+
+  // Corrupted-state guard: pointer sits on a DEAD player, so the ACTING
+  // President (next living) is the one barred — consistent with the actor
+  // gate in nominateChancellor.
+  const gDead = mkGame(6, null, { presidentIndex: 1 });
+  gDead.players[1].isAlive = false;
+  assert.equal(logic.effectivePresidentId(gDead), 'p2');
+  assert.equal(logic.isChancellorEligible(gDead, 'p2'), false, 'acting President is barred');
+  assert.equal(logic.isChancellorEligible(gDead, 'p0'), true);
 });
 
 // ============================================================================
