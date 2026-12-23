@@ -148,3 +148,80 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   serialized, so the UI cannot grey out already-investigated targets or
   show others' veto choices; server rejects duplicates and the error banner
   surfaces the message. Commit on branch `agent/game-engine-001`.
+
+---
+
+## 2026-12-23 — bot-ai-001 (simple heuristic bot controller) + root README
+
+- **Model:** llamacpp/qwen4-64k-fastlane (fast lane)
+- **Task:** (A) root README.md labeling project layout (verbatim
+  content supplied by dispatch, committed separately first: af58e06).
+  (B) bot-ai-001 per ARCHITECTURE.md/SRS.md "Bots": `backend/botController.js`
+  (new) + wiring-only changes to `backend/index.js` + new test suite
+  `backend/test/botController.test.js`. No new dependencies.
+- **Design:**
+  - `botController.js` is PURE decision logic (no timers/sockets/store):
+    `decideVote`, `decideNominationTarget`, `decidePresidentDiscard`,
+    `decideChancellorDiscard`, `decidePowerAction`, and the single entry
+    point `planBotAction(game, rng)` -> `{playerId, eventName, payload}` |
+    null. All take an injectable rng (default Math.random) for seeded tests.
+    Heuristics: Fascist-aligned bots vote Ja 80% / Liberal-aligned 60% early,
+    50% late, skeptical of a "suspicious" nominee (stateless proxy: nominee
+    was last ELECTED Chancellor with 3+ Fascist already enacted — no
+    per-player history exists in state and none was added); bots who KNOW
+    Hitler avoid nominating him while <3 Fascist are enacted; Liberal
+    presidents/chancellors keep+enact Liberal when there is a choice, Fascist
+    ones enact Fascist ~60% (occasionally-but-not-always); powers use random
+    eligible targets (investigate: fresh+alive; special election: any other
+    living; execution: any living incl. self; peek: acknowledge). Bots never
+    use the veto (SRS makes it optional — skipping is legal, avoids
+    two-party coordination). No deception/lie-tracking/claims/memory/
+    coordination (explicitly out of scope per SRS).
+  - `index.js` wiring (no game-logic changes): `isBot` wired into the
+    join_room player-creation path (`isBot: body.isBot === true`; Game.js
+    schema already had isBot — no model change needed). The event->actionFn
+    map was hoisted to attachSocketHandlers scope (same object) and the
+    runAction body extracted into `dispatchAction(roomId, playerId,
+    eventName, actionFn, payload, socket, done, onSettled)` with nullable
+    socket/done — real-socket behavior byte-identical (all 63 pre-existing
+    tests pass unmodified); bot turns dispatch through the SAME room-lock
+    pipeline (no bypass, no fake socket clients). `scheduleBotIfAny` runs
+    after EVERY successful action inside the room-lock task: at most ONE
+    pending slot per room covering timer + in-flight action, so a scheduled
+    action can never be double-scheduled or invalidated in flight (every
+    phase has a single actor seat; voting is append-only). setTimeout with
+    `options.botDelay` (default {min:500,max:1500}, validated; tests use
+    {min:0,max:1}); `timer.unref()` so bot timers never hold the process
+    open. On settle: success -> re-plan next bot; rejection -> bounded
+    retry (<=3 consecutive) then give up with an error log (rejections are
+    unreachable by construction; the retry is pure insurance). Private
+    deliveries to bots (power_result/game_error) are skipped + logged.
+- **Verification (all real, exit codes recorded):**
+  - `node --test backend/test/*.test.js` (glob form — bare-directory form
+    fails on Node 24.22.3): **81 pass / 0 fail, exit 0** (63 pre-existing +
+    18 new; nothing in game-engine-001 regressed).
+  - New tests: deterministic unit tests for every decision function
+    (threshold-exact via constant rng + seeded mulberry32), planBotAction
+    routing per phase, "every planned move accepted by the real gameActions
+    layer" over 15 seeded games, and 3 integration tests running FULL
+    ALL-BOT games (5/7/9 players) through the real attachSocketHandlers +
+    memory store + fake io/sockets: valid winner/winCondition consistency,
+    tile-accounting invariant (===17) checked on EVERY poll sample, exactly
+    one game_over + full role reveal per seat, no raw deck/discard leaks,
+    zero internal errors, zero uncaught exceptions/unhandled rejections
+    (process-level collectors). Games completed in 106-165ms each;
+    3 re-runs of the whole file: 18/18 pass every time (no flake).
+  - Production-default delay smoke (throwaway harness in /tmp/opencode):
+    attachSocketHandlers with DEFAULT options -> first bot action landed
+    612ms after start (within the 500-1500ms window), SMOKE_OK exit 0.
+  - `node --check` clean on index.js + botController.js.
+- **Flags for reviewer/planner:** (1) the join_room `isBot` flag is the
+  bot-seat creation path — with no auth in this project, any client can
+  request a bot seat; acceptable for a QA fill feature, called out here.
+  (2) Bots use only their OWN role + public state (no teammate knowledge,
+  no claims memory) — deliberately minimal per SRS. (3) Real-Mongo path
+  unchanged/not exercised here (same as game-engine-001); verification-001
+  covers it.
+- **Deviations from the dispatch:** NONE. Two commits on branch
+  `agent/game-engine-001`: README (af58e06) + this task, committed
+  separately.

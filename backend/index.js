@@ -22,6 +22,7 @@ const crypto = require('crypto');
 
 const gameLogic = require('./gameLogic');
 const gameActions = require('./gameActions');
+const botController = require('./botController');
 const { createMongooseStore } = require('./store');
 
 // ============================================================================
@@ -69,6 +70,18 @@ function errorResponse(eventName, code, message) {
   return { event: eventName, ok: false, code, message };
 }
 
+// bot-ai-001: human-like delay range for bot actions. Defaults to 500-1500ms;
+// attachSocketHandlers({ botDelay: { min, max } }) overrides it (tests use a
+// near-zero range so full games play out in milliseconds).
+function normalizeBotDelay(raw) {
+  const fallback = { min: 500, max: 1500 };
+  if (!raw || typeof raw !== 'object') return fallback;
+  const min = Number(raw.min);
+  const max = Number(raw.max);
+  if (!Number.isFinite(min) || min < 0 || !Number.isFinite(max) || max < min) return fallback;
+  return { min, max };
+}
+
 // HARD REQUIREMENT (STS.md): every client goes through serializeGameStateFor —
 // never emit the raw Mongoose document / full state to a room broadcast.
 async function broadcastGameState(io, game) {
@@ -99,13 +112,179 @@ async function emitGameOver(io, game) {
 
 function attachSocketHandlers(io, store, options = {}) {
   const log = options.log || console;
+  const botDelay = normalizeBotDelay(options.botDelay);
 
-  // Central action pipeline: validate -> room-lock -> load -> act -> save ->
-  // per-socket filtered broadcast -> ack + private error events. Nothing here
-  // can throw at process level: every await sits inside try/catch, the room
-  // lock keeps its chain alive on failure, and onceAck guarantees exactly one
-  // ack per client event.
-  function runAction(socket, eventName, actionFn, payload) {
+  // Event -> action-function map (hoisted to this scope so bot-ai-001 bot
+  // turns dispatch through the SAME functions real socket events call).
+  const actions = {
+    start_game: gameActions.startGame,
+    nominate_chancellor: gameActions.nominateChancellor,
+    cast_vote: gameActions.castVote,
+    president_discard: gameActions.presidentDiscard,
+    chancellor_discard: gameActions.chancellorDiscard,
+    cast_veto_vote: gameActions.castVetoVote,
+    use_investigate: gameActions.useInvestigate,
+    use_special_election: gameActions.useSpecialElection,
+    use_execution: gameActions.useExecution,
+    acknowledge_policy_peek: gameActions.acknowledgePolicyPeek,
+    draw_policies: gameActions.drawPolicies, // legacy compat (ruling A6): idempotent no-op
+  };
+
+  // bot-ai-001: at most ONE pending bot slot per room, covering both the
+  // scheduled timer and the in-flight bot action. Chaining one bot action at
+  // a time (the next is planned only after the previous room-lock task has
+  // finished) is what keeps a scheduled action from being invalidated in
+  // flight: every phase has a single actor seat (voting is append-only —
+  // extra votes never change a pending bot's own vote), and real players
+  // acting in a bot's phase are rule-rejected without mutating state.
+  const pendingBotActions = new Map(); // roomId -> { timer, flight, rejects }
+  const BOT_MAX_REJECTS = 3; // bounded-retry insurance; a plan picked from committed state should never be rejected
+
+  function scheduleBotIfAny(roomId, game, rejectsSoFar) {
+    if (!game) return;
+    if (pendingBotActions.has(roomId)) return; // a timer or flight already covers this room
+    let plan;
+    try {
+      plan = botController.planBotAction(game);
+    } catch (err) {
+      log.error(`[bot-ai] planning failed for room ${roomId}:`, err);
+      return;
+    }
+    if (!plan) return;
+    const actionFn = actions[plan.eventName];
+    if (!actionFn) {
+      log.error(`[bot-ai] no action fn registered for planned event ${plan.eventName} (room ${roomId})`);
+      return;
+    }
+    const entry = { timer: null, flight: false, rejects: rejectsSoFar || 0 };
+    pendingBotActions.set(roomId, entry);
+    const delay = botDelay.min >= botDelay.max
+      ? botDelay.min
+      : botDelay.min + Math.random() * (botDelay.max - botDelay.min);
+    entry.timer = setTimeout(() => {
+      entry.timer = null;
+      entry.flight = true;
+      dispatchAction(roomId, plan.playerId, plan.eventName, actionFn, plan.payload, null, null, (g, result) => {
+        // The bot action settled: release the slot, then re-plan from the
+        // COMMITTED state (success -> next bot turn; rejection -> bounded retry).
+        pendingBotActions.delete(roomId);
+        if (!result || result.ok !== true) {
+          entry.rejects += 1;
+          if (entry.rejects <= BOT_MAX_REJECTS) {
+            scheduleBotIfAny(roomId, g, entry.rejects);
+          } else {
+            log.error(`[bot-ai] giving up on room ${roomId} after ${entry.rejects} consecutive bot-action rejections (last: ${(result && result.code) || 'unknown'})`);
+          }
+          return;
+        }
+        scheduleBotIfAny(roomId, g);
+      });
+    }, delay);
+    if (typeof entry.timer.unref === 'function') entry.timer.unref(); // never hold the process open
+  }
+
+  // Central action pipeline — shared by real socket events AND bot-ai-001 bot
+  // turns: validate -> room-lock -> load -> act -> save -> per-socket filtered
+  // broadcast -> ack + private error events. `socket`, `done` and `onSettled`
+  // are nullable: bot actions have no socket and no ack, so private deliveries
+  // are skipped (and logged) instead. Nothing here can throw at process level:
+  // every await sits inside try/catch, the room lock keeps its chain alive on
+  // failure, and onceAck guarantees exactly one ack per client event.
+  function dispatchAction(roomId, playerId, eventName, actionFn, payload, socket, done, onSettled) {
+    const finish = typeof done === 'function' ? done : () => {};
+    const emitPrivate = (event, res) => {
+      if (socket) socket.emit(event, res);
+      else log.warn(`[game-engine] ${eventName}: private ${event} (${res.code}) for bot player ${playerId} has no socket — skipped`);
+    };
+    const settle = (game, result) => {
+      if (typeof onSettled !== 'function') return;
+      try {
+        onSettled(game, result);
+      } catch (err) {
+        log.error(`[game-engine] onSettled callback failed for ${eventName}:`, err);
+      }
+    };
+    withRoomLock(roomId, async () => {
+      let game;
+      try {
+        game = await store.findGame(roomId);
+      } catch (err) {
+        log.error(`[game-engine] store.findGame failed for ${roomId}:`, err);
+        const res = errorResponse(eventName, gameActions.ERR.INTERNAL, 'internal error');
+        emitPrivate('game_error', res);
+        settle(null, undefined);
+        return finish(res);
+      }
+      if (!game) {
+        const res = errorResponse(eventName, gameActions.ERR.NOT_IN_GAME, 'no game exists for this room');
+        emitPrivate('game_error', res);
+        settle(null, undefined);
+        return finish(res);
+      }
+
+      let result;
+      try {
+        result = await actionFn(game, playerId, payload);
+      } catch (err) {
+        log.error(`[game-engine] action ${eventName} threw:`, err);
+        const res = errorResponse(eventName, gameActions.ERR.INTERNAL, 'internal error');
+        emitPrivate('game_error', res);
+        settle(game, undefined);
+        return finish(res);
+      }
+
+      if (!result || result.ok !== true) {
+        // Clean rule-level rejection: private game_error + failed ack. The
+        // game was validated-before-mutation, so it is unchanged for everyone.
+        const code = (result && result.code) || gameActions.ERR.INTERNAL;
+        const message = (result && result.message) || 'action rejected';
+        const res = errorResponse(eventName, code, message);
+        emitPrivate('game_error', res);
+        settle(game, result);
+        return finish(res);
+      }
+
+      try {
+        await store.saveGame(game);
+        await broadcastGameState(io, game);
+        // Private side-channel results (investigate / policy peek) — never
+        // broadcast, delivered only to the one socket entitled to see them.
+        if (result.powerResult) {
+          const pr = result.powerResult;
+          if (pr.recipient === 'president') {
+            const presidentId = gameLogic.effectivePresidentId(game);
+            const sockets = await io.in(roomId).fetchSockets();
+            const target = sockets.find((s) => s.data && s.data.playerId === presidentId);
+            if (target) target.emit('power_result', pr);
+            else log.warn(`[game-engine] no socket found for president ${presidentId} to deliver power_result`);
+          } else if (socket) {
+            socket.emit('power_result', pr);
+          } else {
+            // Bot actor entitled to a private result (e.g. investigate): there
+            // is no bot socket to deliver to — the game state already moved on.
+            log.warn(`[game-engine] power_result for bot player ${playerId} has no socket — skipped`);
+          }
+        }
+        if (game.phase === 'finished') {
+          await emitGameOver(io, game);
+        }
+      } catch (err) {
+        log.error(`[game-engine] post-action persistence/broadcast for ${eventName} failed:`, err);
+      }
+      settle(game, result);
+      return finish({ ok: true });
+    }).catch((err) => {
+      // Belt-and-braces: dispatchAction's body catches everything, but a bug
+      // must never become an unhandled rejection (STS no-panic discipline).
+      log.error(`[game-engine] room-lock chain failed for ${eventName}:`, err);
+      settle(null, undefined);
+      const res = errorResponse(eventName, gameActions.ERR.INTERNAL, 'internal error');
+      if (socket) socket.emit('game_error', res);
+      finish(res);
+    });
+  }
+
+  function runAction(socket, eventName, actionFn) {
     return function (rawPayload, rawAck) {
       const done = onceAck(rawAck);
       const data = socket.data || {};
@@ -115,74 +294,20 @@ function attachSocketHandlers(io, store, options = {}) {
         return done(res);
       }
       const roomId = data.roomId;
-      withRoomLock(roomId, async () => {
-        let game;
-        try {
-          game = await store.findGame(roomId);
-        } catch (err) {
-          log.error(`[game-engine] store.findGame failed for ${roomId}:`, err);
-          const res = errorResponse(eventName, gameActions.ERR.INTERNAL, 'internal error');
-          socket.emit('game_error', res);
-          return done(res);
+      dispatchAction(
+        roomId,
+        data.playerId || null,
+        eventName,
+        actionFn,
+        normalizePayload(rawPayload),
+        socket,
+        done,
+        // bot-ai-001: after EVERY successful state mutation by anyone, hand
+        // the turn to a bot if it is one's turn (no-op while a bot slot is busy).
+        (game, result) => {
+          if (result && result.ok === true) scheduleBotIfAny(roomId, game);
         }
-        if (!game) {
-          const res = errorResponse(eventName, gameActions.ERR.NOT_IN_GAME, 'no game exists for this room');
-          socket.emit('game_error', res);
-          return done(res);
-        }
-
-        let result;
-        try {
-          result = await actionFn(game, data.playerId || null, normalizePayload(rawPayload));
-        } catch (err) {
-          log.error(`[game-engine] action ${eventName} threw:`, err);
-          const res = errorResponse(eventName, gameActions.ERR.INTERNAL, 'internal error');
-          socket.emit('game_error', res);
-          return done(res);
-        }
-
-        if (!result || result.ok !== true) {
-          // Clean rule-level rejection: private game_error + failed ack. The
-          // game was validated-before-mutation, so it is unchanged for everyone.
-          const code = (result && result.code) || gameActions.ERR.INTERNAL;
-          const message = (result && result.message) || 'action rejected';
-          const res = errorResponse(eventName, code, message);
-          socket.emit('game_error', res);
-          return done(res);
-        }
-
-        try {
-          await store.saveGame(game);
-          await broadcastGameState(io, game);
-          // Private side-channel results (investigate / policy peek) — never
-          // broadcast, delivered only to the one socket entitled to see them.
-          if (result.powerResult) {
-            const pr = result.powerResult;
-            if (pr.recipient === 'president') {
-              const presidentId = gameLogic.effectivePresidentId(game);
-              const sockets = await io.in(roomId).fetchSockets();
-              const target = sockets.find((s) => s.data && s.data.playerId === presidentId);
-              if (target) target.emit('power_result', pr);
-              else log.warn(`[game-engine] no socket found for president ${presidentId} to deliver power_result`);
-            } else {
-              socket.emit('power_result', pr);
-            }
-          }
-          if (game.phase === 'finished') {
-            await emitGameOver(io, game);
-          }
-        } catch (err) {
-          log.error(`[game-engine] post-action persistence/broadcast for ${eventName} failed:`, err);
-        }
-        return done({ ok: true });
-      }).catch((err) => {
-        // Belt-and-braces: runAction's body catches everything, but a bug
-        // must never become an unhandled rejection (STS no-panic discipline).
-        log.error(`[game-engine] room-lock chain failed for ${eventName}:`, err);
-        const res = errorResponse(eventName, gameActions.ERR.INTERNAL, 'internal error');
-        socket.emit('game_error', res);
-        done(res);
-      });
+      );
     };
   }
 
@@ -230,6 +355,9 @@ function attachSocketHandlers(io, store, options = {}) {
             // assigned ONCE at first join. The live socket is bound to it here
             // and rebound on rejoin by username; all game references use this
             // stable id, never the ephemeral socket.id.
+            // bot-ai-001: `isBot: true` in the join payload requests a BOT
+            // seat (QA fill). Bots have no acting socket — the bot controller
+            // dispatches their turns through the same room-lock pipeline.
             player = {
               id: crypto.randomUUID(),
               username: name,
@@ -237,7 +365,7 @@ function attachSocketHandlers(io, store, options = {}) {
               isAlive: true,
               hasVoted: false,
               currentVote: null,
-              isBot: false,
+              isBot: body.isBot === true,
             };
             game.players.push(player);
           }
@@ -263,19 +391,8 @@ function attachSocketHandlers(io, store, options = {}) {
     });
 
     // --- Game actions (STS.md minimum event list + legacy draw_policies) -----
-    const actions = {
-      start_game: gameActions.startGame,
-      nominate_chancellor: gameActions.nominateChancellor,
-      cast_vote: gameActions.castVote,
-      president_discard: gameActions.presidentDiscard,
-      chancellor_discard: gameActions.chancellorDiscard,
-      cast_veto_vote: gameActions.castVetoVote,
-      use_investigate: gameActions.useInvestigate,
-      use_special_election: gameActions.useSpecialElection,
-      use_execution: gameActions.useExecution,
-      acknowledge_policy_peek: gameActions.acknowledgePolicyPeek,
-      draw_policies: gameActions.drawPolicies, // legacy compat (ruling A6): idempotent no-op
-    };
+    // (`actions` map itself lives in the attachSocketHandlers scope above —
+    // shared with the bot-ai-001 scheduler, which dispatches the same fns.)
     for (const [eventName, actionFn] of Object.entries(actions)) {
       socket.on(eventName, runAction(socket, eventName, actionFn));
     }
