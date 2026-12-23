@@ -17,13 +17,14 @@ export function livingPlayers(state) {
 
 // Mirrors backend gameLogic.isChancellorEligible using public fields only:
 // self-nomination ban, term limits on the last ELECTED pair, and the
-// 5-living special case (only the last elected Chancellor is restricted).
+// 5-or-fewer-living special case (only the last elected Chancellor is
+// restricted; the last elected President may be renominated).
 export function isEligibleForChancellor(state, playerId) {
   const p = findPlayer(state, playerId);
   if (!p || !p.isAlive) return false;
   if (playerId === state.currentPresidentId) return false;
   if (playerId === state.lastElectedChancellorId) return false;
-  if (livingPlayers(state).length !== 5 && playerId === state.lastElectedPresidentId) return false;
+  if (livingPlayers(state).length > 5 && playerId === state.lastElectedPresidentId) return false;
   return true;
 }
 
@@ -34,7 +35,7 @@ export function ineligibilityReason(state, playerId) {
   if (!p.isAlive) return 'executed';
   if (playerId === state.currentPresidentId) return 'is President (no self-nomination)';
   if (playerId === state.lastElectedChancellorId) return 'term limit: last elected Chancellor';
-  if (livingPlayers(state).length !== 5 && playerId === state.lastElectedPresidentId) {
+  if (livingPlayers(state).length > 5 && playerId === state.lastElectedPresidentId) {
     return 'term limit: last elected President';
   }
   return '';

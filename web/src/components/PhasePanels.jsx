@@ -26,7 +26,7 @@ function TermLimitInfo({ state }) {
       Term limits: last elected President{' '}
       <strong>{lastP ? lastP.username : '—'}</strong>, last elected Chancellor{' '}
       <strong>{lastC ? lastC.username : '—'}</strong>
-      {livingPlayers(state).length === 5 && ' (5 alive: only the last Chancellor is restricted)'}
+      {livingPlayers(state).length <= 5 && ' (5 or fewer alive: only the last Chancellor is restricted)'}
       .
     </p>
   );
