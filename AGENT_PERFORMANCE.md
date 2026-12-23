@@ -98,3 +98,53 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   clean on all touched files.
 - **Deviations from the ruling:** NONE. Separate commit from 12a66ca on
   branch `agent/game-engine-001`.
+
+## 2026-12-23 — web-frontend-scaffold-001 (Secret Hitler web frontend scaffold)
+
+- **Model:** llamacpp/qwen4-64k-fastlane (fast lane)
+- **Task:** New `web/` Vite+React frontend scaffold: socket.io-client client
+  rendering every game phase in plain 2D/DOM, wired to the existing backend
+  socket contract. No backend changes, no 3D. Dependencies limited to
+  react/react-dom, @vitejs/plugin-react, vite, socket.io-client@4.8.4.
+- **Outcome:** COMPLETE. Scaffolded with `npm create vite@latest web --
+  --template react` (create-vite 9.4.2 → React 19.3.1, Vite 8.4.5, oxlint).
+  Files: `web/src/socket.js` (backend URL from `VITE_BACKEND_URL`, default
+  http://localhost:3000), `web/src/useGame.js` (single hook owning socket
+  lifecycle: join, emit-with-ack+timeout, reconnect rebind-by-username,
+  error/power_result/game_over capture), `web/src/rules.js` (public-field-only
+  helpers: chancellor-eligibility mirror, phase/win/power labels),
+  `web/src/App.jsx` (server `phase` enum drives the screen), components:
+  JoinScreen, Lobby, PolicyBoard (6-slot government display + election
+  tracker), PhasePanels (one panel per in-game phase: nomination eligibility
+  grid, vote ja/nein + private vote reveal, president 3-tile draw,
+  chancellor 2-tile draw + veto UI, executive power actions), PowerResult
+  (private overlay), GameOver (role reveal). Only `serializeGameStateFor`
+  output is rendered; hidden info is never reconstructed client-side.
+  `.env.example` + README added. No router, no state library.
+- **Verification (all real, exit codes recorded):**
+  - `npm run build` in web/ → exit 0 (vite 8.4.5, 55 modules, ~280 kB JS).
+  - `npm run lint` (oxlint) → exit 0 after fixing 3 real findings: a hook
+    named `usePower` tripped rules-of-hooks (renamed `runPower`), an
+    effect-based veto-state reset replaced with derive-during-render keyed
+    state, unused `me` params dropped.
+  - No MongoDB in this environment: ran the REAL backend socket layer
+    (`attachSocketHandlers` + `createMemoryStore`, throwaway harness in
+    /tmp/opencode, no repo files) on :3000. A 10-client socket.io-driver
+    played FULL games to completion using exactly the events/payloads web/
+    sends: 0 violations — per-socket role filtering (1070 leak assertions),
+    power_result privacy (president/actor-only delivery), chancellorCards
+    to chancellor-only, veto pass+fail paths, all executive powers,
+    game_over reveal consistency. `DRIVER_EXIT=0`.
+  - Browser-driven end-to-end (real evidence, playwright-core 1.66.1 +
+    headless chromium, 5 pages against the vite dev server): join → lobby →
+    reload+rejoin rebind → start → full rounds (nomination, voting,
+    legislative president/chancellor, executive powers incl. peek modal) →
+    game over with full role reveal: 100/100 DOM assertions passed, 0
+    console errors, `UI_EXIT=0`; 10 screenshots saved to files and checked
+    by size only (not viewed — text-only model).
+  - NOT verified: real MongoDB persistence path, mobile/Expo screens (untouched).
+- **Deviations from the ruling:** NONE. Accepted contract gaps (documented,
+  server-authoritative): `investigatedPlayerIds` and veto votes are not
+  serialized, so the UI cannot grey out already-investigated targets or
+  show others' veto choices; server rejects duplicates and the error banner
+  surfaces the message. Commit on branch `agent/game-engine-001`.

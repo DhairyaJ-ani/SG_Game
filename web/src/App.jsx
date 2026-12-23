@@ -1,0 +1,91 @@
+// App.jsx — phase-driven router. The server's `phase` field (STS.md enum) is
+// the ONLY thing that decides which screen renders; the client never infers
+// game progress locally.
+import { useGame } from './useGame';
+import JoinScreen from './components/JoinScreen';
+import Lobby from './components/Lobby';
+import PolicyBoard from './components/PolicyBoard';
+import GameOver from './components/GameOver';
+import PowerResultOverlay from './components/PowerResult';
+import {
+  NominatingPanel,
+  VotingPanel,
+  LegislativePresidentPanel,
+  LegislativeChancellorPanel,
+  ExecutiveActionPanel,
+} from './components/PhasePanels';
+import { PHASE_LABELS } from './rules';
+
+export default function App() {
+  const game = useGame();
+  const { state, identity, connection, lastError, meId } = game;
+
+  // Not joined (or state not yet received) -> join / lobby entry screen.
+  if (!identity || !state) {
+    return <JoinScreen game={game} />;
+  }
+
+  const me = state.players.find((p) => p.id === meId) || null;
+  const isPresident = state.currentPresidentId === meId;
+  const isChancellor = state.chancellorId === meId;
+
+  let body;
+  switch (state.phase) {
+    case 'waiting':
+      body = <Lobby game={game} />;
+      break;
+    case 'nominating':
+      body = <NominatingPanel game={game} isPresident={isPresident} />;
+      break;
+    case 'voting':
+      body = <VotingPanel game={game} me={me} />;
+      break;
+    case 'legislative_president':
+      body = <LegislativePresidentPanel game={game} isPresident={isPresident} />;
+      break;
+    case 'legislative_chancellor':
+      body = <LegislativeChancellorPanel game={game} isPresident={isPresident} isChancellor={isChancellor} />;
+      break;
+    case 'executive_action':
+      body = <ExecutiveActionPanel game={game} isPresident={isPresident} />;
+      break;
+    case 'finished':
+      body = <GameOver game={game} />;
+      break;
+    default:
+      body = <section className="panel"><p>Unknown phase: {String(state.phase)}</p></section>;
+  }
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <span className="brand">Secret Hitler</span>
+        <span className="phase-label">{PHASE_LABELS[state.phase] || state.phase}</span>
+        <span className={`conn conn-${connection}`} title="socket.io connection status">
+          {connection}
+        </span>
+      </header>
+
+      {state.phase !== 'waiting' && <PolicyBoard state={state} meId={meId} />}
+
+      {lastError && (
+        <div className="error-banner" role="alert">
+          <strong>{lastError.code || 'error'}</strong>
+          {lastError.event ? ` (${lastError.event})` : ''}: {lastError.message}
+          <button className="close-x" onClick={game.dismissError} aria-label="dismiss">
+            ×
+          </button>
+        </div>
+      )}
+
+      <main>{body}</main>
+
+      <PowerResultOverlay game={game} />
+
+      <footer className="footer">
+        room <strong>{state.roomId}</strong> · you are <strong>{me ? me.username : identity.username}</strong>
+        {state.yourRole ? <> · role: <strong className={`role-${state.yourRole}`}>{state.yourRole}</strong></> : null}
+      </footer>
+    </div>
+  );
+}
