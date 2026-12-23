@@ -1,0 +1,30 @@
+# tracker.sculta — election tracker piece (STS.md minimum asset #5).
+#
+# Compile: npx sculta-3d eval --strict --scene --out web/public/models/tracker.glb web/assets-src/tracker.sculta
+#
+# Mirrors the engine's Election Tracker semantics
+# (backend/gameActions.js castVote/applyChaos + SRS.md):
+#   tracker 0 = START (initial state) -> 1 -> 2 failed governments, and at 3
+#   CHAOS fires: top policy enacted immediately, tracker resets to 0, term
+#   limits forgotten. So the rail has a START pad, two failure slots, and a
+#   CHAOS end zone.
+#
+# Three watertight named parts so 3d-scene-integration-001 can animate them:
+#   "tracker_rail"    — static gray rail with 4 recessed zones (static)
+#   "tracker_labels"  — white START / 1 / 2 / CHAOS labels (static)
+#   "tracker_marker"  — gold peg, baked at START = tracker value 0 (engine
+#                       initial state); move it to slot 1 / slot 2 x-positions
+#                       per game.electionTracker; CHAOS is terminal (reset).
+#
+# Conventions: meters, Z-up, rail bottom at z=0 (placed flat on the tabletop).
+
+tracker_rail = box(0.360, 0.080, 0.012, z0=0) | bevel(vertical, 0.005)
+tracker_rail = tracker_rail | cut([box(0.055, 0.055, 0.020, at=(-0.130, 0.008, 0.016)), box(0.050, 0.050, 0.020, at=(-0.045, 0.008, 0.016)), box(0.050, 0.050, 0.020, at=(0.040, 0.008, 0.016)), box(0.065, 0.065, 0.020, at=(0.130, 0.008, 0.016))])
+tracker_rail = tracker_rail | mat("tracker_gray", color=(0.45, 0.45, 0.48))
+
+tracker_labels = text3d("START", height=0.009, depth=0.006, at=(-0.130, -0.028, 0.012))
+tracker_labels = tracker_labels | add([text3d(t, height=0.009, depth=0.006, at=(x, -0.028, 0.012)) for (t, x) in [("1", -0.045), ("2", 0.040), ("CHAOS", 0.130)]])
+tracker_labels = tracker_labels | mat("label_white", color=(0.93, 0.93, 0.95))
+
+tracker_marker = cone(0.016, 0.007, 0.016, 16, at=(-0.130, 0.008, 0.014))
+tracker_marker = tracker_marker | mat("marker_gold", color=(0.85, 0.68, 0.15))

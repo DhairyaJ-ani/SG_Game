@@ -1,0 +1,13 @@
+# table.sculta — Secret Hitler game table (STS.md "3D asset pipeline" minimum asset #1)
+#
+# Compile: npx sculta-3d eval --strict --scene --out web/public/models/table.glb web/assets-src/table.sculta
+#
+# Conventions: meters, Z-up. FLOOR-REFERENCED: legs start at z=0, tabletop
+# surface at z=0.745 (all other assets are bottom-at-z=0 and get placed ON the
+# tabletop by 3d-scene-integration-001). Single watertight part named "table".
+# Color is a neutral wood-brown placeholder; runtime may tint.
+
+table = box(1.40, 0.90, 0.045, z0=0.700) | bevel(vertical, 0.020)
+table = table | add(box(1.26, 0.76, 0.090, z0=0.610))
+table = table | add([box(0.070, 0.070, 0.700, at=(sx * 0.600, sy * 0.350, 0.350)) for (sx, sy) in [(-1, -1), (-1, 1), (1, -1), (1, 1)]])
+table = table | mat("wood", color=(0.42, 0.28, 0.17))

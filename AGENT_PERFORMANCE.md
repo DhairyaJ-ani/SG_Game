@@ -358,3 +358,59 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   last-elected-President button at 3-4 alive. One-line follow-up when
   approved: `!== 5` → `> 5` (rules.js x2) + the label condition/text.
 - **Deviations:** none.
+
+## 2026-12-23 — sculta-assets-001: 3D GLB asset pipeline (Sculta CLI)
+
+- **Task:** generate STS.md's minimum 3D asset list per the "3D asset
+  pipeline (Sculta)" section, using `sculta-3d` 0.4.7 (parent repo's
+  node_modules, via npx) in `--strict` mode. Scripts in
+  `web/assets-src/*.sculta`, compiled GLBs in `web/public/models/*.glb`.
+  No backend/, web/src/, or other existing files touched; no new npm
+  dependencies (Sculta stays a standalone npx CLI).
+- **Assets (8 scripts → 8 GLBs, all `eval --strict --scene`, exit 0):**
+  - `table` — 1.4x0.9 m table, floor-referenced (top surface z=0.745),
+    beveled top + apron + 4 legs, one watertight part.
+  - `seat` — generic reusable seat (base/post/cushion/back, no identity
+    or text baked in; runtime tint/label), bottom at z=0.
+  - `policy_tile` — generic 7x9x0.8 cm tile with recessed top panel; ONE
+    mesh for both parties (tint at runtime).
+  - `board_liberal` — 5-slot track (liberalPolicies>=5 win per
+    gameLogic.checkPolicyVictory); slot recesses sized for the tile;
+    separate `board_liberal_labels` part (numbers + title).
+  - `board_fascist_5_6` / `_7_8` / `_9_10` — 6-slot tracks mirroring
+    gameLogic POWER_TABLE + SRS.md power table per player-count group
+    (power plates + labels under slots 1-5; slot 6 never has a power;
+    veto-unlock-at-5th documented in headers, no separate marker).
+    3 SEPARATE scripts (not one parametric script): Sculta-Pipe has no
+    CLI parameter injection or file-include mechanism, and `--scene`
+    would put all variants in ONE glb — separate scripts keep one glb
+    per variant with a self-documenting header each.
+  - `tracker` — election tracker mirroring gameActions semantics
+    (0=START, 1, 2 failed governments, 3→CHAOS per applyChaos): 3 named
+    parts (`tracker_rail`, `tracker_labels`, `tracker_marker`) so
+    3d-scene-integration-001 can move the marker node per
+    game.electionTracker; marker baked at START = engine initial state.
+- **Sculta-Pipe dialect notes (learned via stdin probes before writing
+  the scripts; worth keeping):** `text3d` is a CONSTRUCTOR (string-only
+  arg — no number coercion, no `str()`, no `enumerate`), used via
+  `add(...)`/comprehensions, never as a `|` pipeline op; comprehension
+  `if` filters reject comparison operators (`>`); tuple-list
+  comprehensions `[e for (i,d) in [(0,"1"),...]]` DO work; `at=` on prims
+  is CENTER placement (not base) — caused a disconnected-table-legs bug
+  caught by bbox review; glyph advance ≈1.6x height, so board power
+  labels are capped at 4 chars (INV/SPEC/EXEC/PEEK, mapping documented
+  in each board header) to avoid overlap at the 0.08 m slot pitch;
+  `text3d` depth <~0.005 produced zero-thickness glyphs (use >=0.006);
+  part variable names become glTF node names and `mat()` materials
+  survive into the GLB (verified by parsing each glb's JSON chunk:
+  correct nodes/materials, mode-4 TRIANGLES, non-zero vertex counts,
+  declared length == file length).
+- **Verification (all real):** every script compiled with
+  `npx sculta-3d eval --strict --scene --out web/public/models/X.glb
+  web/assets-src/X.sculta`, exit 0, every part WT=ok NM=0 B=0; GLB
+  headers + node/material/geometry sanity parsed programmatically; file
+  sizes 3.3 KB (tile) … 202 KB (9-10 board). NOT verified: visual
+  appearance (text-only agent — no GLB viewport), texture application
+  beyond material names, scale relative to the (future) 3D scene, and
+  runtime tint behavior (integration task).
+- **Deviations:** none.

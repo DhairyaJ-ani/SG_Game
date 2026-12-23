@@ -1,0 +1,30 @@
+# board_fascist_9_10.sculta — Fascist policy board, 9-10 PLAYER VARIANT
+# (STS.md minimum asset #4, variant 3 of 3; see board_fascist_5_6 / _7_8).
+#
+# Compile: npx sculta-3d eval --strict --scene --out web/public/models/board_fascist_9_10.glb web/assets-src/board_fascist_9_10.sculta
+#
+# Mirrors backend/gameLogic.js POWER_TABLE['9-10'] and SRS.md power table:
+#   1st: Investigate Loyalty | 2nd: Investigate Loyalty | 3rd: Special Election | 4th: Execution | 5th: Execution
+# Label abbreviations (glyph advance ~1.6x height; >4 chars would overlap at
+# the 0.08 m slot pitch): INV=Investigate Loyalty, SPEC=Special Election,
+# EXEC=Execution.
+# Slot 6 never carries a power (Fascist victory is at 6 enacted, but powers are
+# keyed to the 1st-5th). The 5th Fascist policy also unlocks the President veto
+# (gameActions.recordEnactment) — no separate marker; see board header notes.
+# Slots without a power plate get their slot number instead.
+#
+# Conventions: meters, Z-up, board bottom at z=0. 6 slots, 4 mm recesses sized
+# for policy_tile. Parts: "board_fascist" (red slab, recesses, power plates) +
+# "board_fascist_labels" (white plate texts, slot numbers, title).
+
+def slotx(i) = (i - 2.5) * 0.080
+
+board_fascist = box(0.540, 0.170, 0.016, z0=0) | bevel(vertical, 0.006)
+board_fascist = board_fascist | cut([box(0.076, 0.096, 0.020, at=(slotx(i), 0.010, 0.022)) for i in range(6)])
+board_fascist = board_fascist | add([box(0.064, 0.024, 0.005, at=(slotx(n - 1), -0.056, 0.0185)) for (n, l) in [(1, "INVEST"), (2, "INVEST"), (3, "SPECIAL"), (4, "EXEC"), (5, "EXEC")]])
+board_fascist = board_fascist | mat("fascist_red", color=(0.66, 0.16, 0.16))
+
+board_fascist_labels = text3d("FASCIST POLICIES", height=0.014, depth=0.006, at=(0, 0.070, 0.016))
+board_fascist_labels = board_fascist_labels | add([text3d(l, height=0.010, depth=0.006, at=(slotx(n - 1), -0.056, 0.021)) for (n, l) in [(1, "INV"), (2, "INV"), (3, "SPEC"), (4, "EXEC"), (5, "EXEC")]])
+board_fascist_labels = board_fascist_labels | add([text3d(d, height=0.013, depth=0.006, at=(slotx(n - 1), -0.056, 0.016)) for (n, d) in [(6, "6")]])
+board_fascist_labels = board_fascist_labels | mat("label_white", color=(0.93, 0.93, 0.95))

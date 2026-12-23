@@ -1,0 +1,15 @@
+# seat.sculta — generic player seat/token mesh (STS.md minimum asset #2, reused
+# per player; SRS.md "3D / UI requirements": simple seats/avatars).
+#
+# Compile: npx sculta-3d eval --strict --scene --out web/public/models/seat.glb web/assets-src/seat.sculta
+#
+# Conventions: meters, Z-up, bottom at z=0 (placed on the floor around the
+# table by 3d-scene-integration-001). Seat height ~0.40 m (real-chair scale).
+# NO per-player identity, text, or color baked in — tint/label at runtime.
+# Single watertight part named "seat": pedestal base + post + cushion + back.
+
+seat = cyl(0.170, 0.030, 24, z0=0)
+seat = seat | add(cyl(0.035, 0.330, 16, z0=0.030))
+seat = seat | add(cyl(0.160, 0.060, 24, z0=0.340))
+seat = seat | add(box(0.280, 0.045, 0.300, at=(0, 0.135, 0.510)))
+seat = seat | mat("seat_neutral", color=(0.52, 0.52, 0.56))
