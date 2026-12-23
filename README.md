@@ -30,9 +30,23 @@
 cd backend && npm install && node index.js
 ```
 
-MongoDB is optional for local dev — if unreachable, the server logs a
-connection error after Mongoose's selection timeout but keeps serving
-Socket.io without crashing.
+### Running without MongoDB
+
+Set `LOCAL_MODE=1` (or `LOCAL_MODE=true`) to skip MongoDB entirely — no
+`mongoose.connect` is attempted and the server runs on an in-memory store.
+Game state lives only in process memory and is **not** persisted across
+restarts (acceptable for local dev and bot/QA games):
+
+```bash
+cd backend && LOCAL_MODE=1 node index.js
+```
+
+Without `LOCAL_MODE`, the server starts against MongoDB as usual. If the
+connection fails or times out after 5 seconds, it logs the error and
+**automatically falls back to the in-memory store for that process
+lifetime** (state again not persisted across restarts) instead of letting
+store calls hang forever against the dead Mongoose connection — the server
+keeps serving Socket.io either way.
 
 ## Running the web frontend
 

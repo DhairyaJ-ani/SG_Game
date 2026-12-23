@@ -23,7 +23,7 @@ const crypto = require('crypto');
 const gameLogic = require('./gameLogic');
 const gameActions = require('./gameActions');
 const botController = require('./botController');
-const { createMongooseStore } = require('./store');
+const { createMongooseStore, createMemoryStore } = require('./store');
 
 // ============================================================================
 // Per-room async mutex
@@ -409,6 +409,124 @@ function attachSocketHandlers(io, store, options = {}) {
 }
 
 // ============================================================================
+// Startup store selection: LOCAL_MODE + automatic Mongo fallback
+// ============================================================================
+
+// LOCAL_MODE=1|true (any case, trimmed) => skip mongoose entirely and serve
+// from the in-memory store: game state will NOT persist across restarts
+// (intentional, for local dev without MongoDB). Env is injectable so tests
+// can drive it without mutating process.env.
+function isLocalModeEnabled(env = process.env) {
+  const v = env && env.LOCAL_MODE;
+  if (typeof v !== 'string') return false;
+  const n = v.trim().toLowerCase();
+  return n === '1' || n === 'true';
+}
+
+const MONGO_CONNECT_TIMEOUT_MS = 5000;
+
+// Store selection for the standalone server process. Without a fallback, an
+// unreachable MongoDB leaves Mongoose's default command buffering in place:
+// every store.findGame/saveGame queues forever and the server LOOKS alive
+// while every real game action hangs silently. Rules here:
+// - localMode: mongoose is never touched at all (no connect attempt).
+// - otherwise: start against createMongooseStore() while connect() races a
+//   timeout; on failure/timeout, swap the backing store to memory EXACTLY
+//   ONCE (one-time flag). A connect that settles later (success after the
+//   fallback, or the delayed rejection) only logs — it never re-swaps and
+//   cannot race the swap. The returned `connection` promise always RESOLVES
+//   (never rejects), so startup can await/ignore it safely.
+// `connect` and `log` are injectable so tests drive every path deterministically.
+function createStoreWithFallback(options = {}) {
+  const {
+    localMode = false,
+    connect,
+    log = console,
+    timeoutMs = MONGO_CONNECT_TIMEOUT_MS,
+  } = options;
+
+  if (localMode) {
+    // No connect attempt, no buffering — memory from the start.
+    return { store: createMemoryStore(), connection: Promise.resolve('memory') };
+  }
+  if (typeof connect !== 'function') {
+    throw new Error('createStoreWithFallback: a connect() function is required unless localMode is set');
+  }
+
+  const mongooseStore = createMongooseStore();
+  const memoryStore = createMemoryStore();
+  let backing = mongooseStore;
+  let swapped = false;
+
+  // Thin delegation proxy: lets the backing store be swapped once below while
+  // attachSocketHandlers holds this object for the whole process lifetime.
+  const store = {
+    get name() {
+      return backing.name;
+    },
+    findGame(roomId) {
+      return backing.findGame(roomId);
+    },
+    saveGame(game) {
+      return backing.saveGame(game);
+    },
+    createGame(roomId) {
+      return backing.createGame(roomId);
+    },
+  };
+
+  const connection = (async () => {
+    // connectResult NEVER rejects (failures become { ok:false, err }), so a
+    // timeout winning the race cannot strand an unhandled rejection.
+    const connectResult = Promise.resolve()
+      .then(() => connect())
+      .then(() => ({ ok: true }), (err) => ({ ok: false, err }));
+    let timer = null;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ ok: false, err: new Error(`connect timed out after ${timeoutMs}ms`) }), timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref(); // never hold the process open
+    });
+    // If the timeout wins the race and the real connect settles LATER, this
+    // observer logs the late outcome for operators. It can never trigger a
+    // second store swap: the swap below is guarded by `swapped`, and this
+    // observer only fires once the race has already been decided.
+    let raceSettled = false;
+    connectResult.then((late) => {
+      if (!raceSettled) return; // normal path: the race consumer logs it
+      const why = (late.err && late.err.message) || String(late.err);
+      if (late.ok) {
+        log.log('[game-engine] MongoDB connected after the in-memory fallback was already active — keeping in-memory for this process lifetime');
+      } else {
+        log.error('[game-engine] MongoDB connect failed after the in-memory fallback was already active (ignoring — already serving in memory):', why);
+      }
+    });
+    const outcome = await Promise.race([connectResult, timeout]);
+    raceSettled = true;
+    clearTimeout(timer);
+
+    if (outcome.ok) {
+      log.log('MongoDB connected!');
+      return 'mongoose';
+    }
+    const why = (outcome.err && outcome.err.message) || String(outcome.err);
+    if (swapped) {
+      // Defensive: unreachable today (the timeout branch is the only way the
+      // race can lose while a swap already happened, and that branch is
+      // covered by the observer above) — kept so a future refactor cannot
+      // silently double-swap.
+      log.error('[game-engine] MongoDB connect failed after the in-memory fallback was already active (ignoring — already serving in memory):', why);
+      return 'memory';
+    }
+    swapped = true;
+    backing = memoryStore;
+    log.error(`[game-engine] MongoDB connection failed (${why}) — falling back to the IN-MEMORY store for this process lifetime; game state will NOT persist across restarts`);
+    return 'memory';
+  })();
+
+  return { store, connection };
+}
+
+// ============================================================================
 // Server startup — ONLY when run directly (`node backend/index.js`).
 // ============================================================================
 
@@ -430,9 +548,19 @@ if (require.main === module) {
   const PORT = process.env.PORT || 3000;
   const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/secrethitler';
 
-  mongoose.connect(MONGO_URI)
-    .then(() => console.log('MongoDB connected!'))
-    .catch(err => console.error('MongoDB connection error:', err));
+  // Store selection: LOCAL_MODE=1|true skips Mongo entirely; otherwise start
+  // against Mongoose and fall back to the in-memory store EXACTLY ONCE if the
+  // connect fails or times out — store calls must never hang forever against
+  // a dead Mongoose connection (default command buffering). The server keeps
+  // listening immediately either way.
+  const localMode = isLocalModeEnabled(process.env);
+  if (localMode) {
+    console.log('[game-engine] LOCAL_MODE enabled — running with the IN-MEMORY store (no MongoDB; game state will NOT persist across restarts)');
+  }
+  const { store } = createStoreWithFallback({
+    localMode,
+    connect: () => mongoose.connect(MONGO_URI),
+  });
 
   // No-panic discipline (STS.md): log-and-continue instead of letting a stray
   // rejection/exception take down the process for every player in every room.
@@ -443,7 +571,7 @@ if (require.main === module) {
     console.error('[game-engine] uncaughtException:', err);
   });
 
-  attachSocketHandlers(io, createMongooseStore());
+  attachSocketHandlers(io, store);
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on port ${PORT}`);
@@ -457,4 +585,7 @@ module.exports = {
   normalizePayload,
   broadcastGameState,
   errorResponse,
+  isLocalModeEnabled,
+  createStoreWithFallback,
+  MONGO_CONNECT_TIMEOUT_MS,
 };

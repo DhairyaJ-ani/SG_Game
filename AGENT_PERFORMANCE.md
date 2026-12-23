@@ -225,3 +225,84 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
 - **Deviations from the dispatch:** NONE. Two commits on branch
   `agent/game-engine-001`: README (af58e06) + this task, committed
   separately.
+
+---
+
+## 2026-12-23 — LOCAL_MODE + Mongo-unavailable auto-fallback (backend/index.js)
+
+- **Model:** llamacpp/qwen4-64k-fastlane (fast lane)
+- **Task:** MongoDB unreachable locally → Mongoose command buffering made
+  every store call hang silently while the server looked alive. Fix:
+  `LOCAL_MODE` env var + automatic one-time fallback to the in-memory store.
+- **Implementation (backend/index.js only; store.js needed NO change —
+  createMemoryStore already fit):**
+  - `isLocalModeEnabled(env)` — exported, env injectable; accepts
+    `LOCAL_MODE` = '1'/'true' (any case, trimmed).
+  - `createStoreWithFallback({ localMode, connect, log, timeoutMs })` —
+    exported, connect fn injectable for deterministic tests. localMode →
+    memory store, connect NEVER attempted. Otherwise starts on
+    createMongooseStore behind a thin delegation proxy; `connect()` races a
+    timeout (default 5000ms, MONGO_CONNECT_TIMEOUT_MS exported); on
+    failure/timeout the backing swaps to memory EXACTLY ONCE (one-time flag).
+    A connect settling later (success or rejection after the fallback) only
+    logs — never re-swaps, never races (observer pattern; the connection
+    promise always RESOLVES, so no stranded unhandled rejections). Timers
+    unref'd; clearTimeout after the race.
+  - Startup block (`require.main`) uses it; server keeps listening
+    immediately either way; LOCAL_MODE logs a clear "state will NOT persist
+    across restarts" notice. Socket contract, gameLogic.js and gameActions.js
+    untouched.
+- **README.md:** "Running the backend" now documents `LOCAL_MODE=1` and the
+  5s auto-fallback (replaced the old "keeps serving without crashing" note,
+  which described the hang-forever bug as if it were fine).
+- **Verification (all real):**
+  - New backend/test/localMode.test.js: 10 tests — env parsing; LOCAL_MODE →
+    connect spy NEVER called + store functional; happy path keeps mongoose
+    store; connect-required guard; rejection→swap-once; timeout→swap-once +
+    late-resolve only logs; timeout→late-reject ignored, still one swap; and
+    2 end-to-end full ALL-BOT 5p games through the REAL attachSocketHandlers
+    (one on the never-connected LOCAL_MODE store, one after a simulated
+    Mongo-down rejection) — tile invariant on every sample, no internal
+    errors, no uncaught exceptions/rejections. 10/10 pass, 3 consecutive
+    runs, exit 0.
+  - Startup smokes: `LOCAL_MODE=1 PORT=3111 timeout 3 node index.js` →
+    in-memory notice + listening, no connect attempt; plain
+    `PORT=3112 timeout 8 node index.js` with the repo .env pointing at an
+    Atlas cluster → real ENOTFOUND → "falling back to the IN-MEMORY store"
+    log within the timeout, server still listening.
+  - FULL suite `node --test backend/test/*.test.js`: **91/91 pass, exit 0**
+    (81 prior + 10 new).
+- **FINDING (pre-existing engine/spec defect, NOT caused by this task, NOT
+  fixed — out of scope, planner decision requested):**
+  A nominating DEAD-END is reachable in ~8% of 5p games: with <=3 players
+  alive where the sitting President, last ELECTED President and last ELECTED
+  Chancellor are three DIFFERENT living players, SRS term limits (special
+  case lifts the President limit only at EXACTLY 5 alive; plus the
+  self-nomination ban, ruling A7) leave an EMPTY eligible pool — nobody can
+  ever be nominated, for humans or bots, and the SRS defines no recovery.
+  Proven at the pure gameActions level (no sockets/bots/index.js): 32/400
+  seeded 5p random-legal games hit it (seed 43 first); 0/400 at 7p and 9p.
+  Consequences seen today: (a) the committed botController.test.js 5p
+  all-bot integration test stalls to its 60s deadline and FAILS (~8% of
+  suite runs — observed 2×: full-suite run and a standalone 3× re-run);
+  (b) the engine fuzz's `assert.ok(eligible.length > 0, 'someone is always
+  eligible to be Chancellor')` (gameActions.test.js:1110) is empirically
+  false — it passed 9 fuzz games by luck (~52% miss probability at 8%/game).
+  Response in TODAY's files only: localMode.test.js's game runner tolerates
+  this one provably-stuck state (detected on any poll: phase 'nominating' +
+  bot president + provably empty eligible pool; asserts the stuck state is
+  exactly the documented corner, keeps ALL invariant/no-error/no-panic
+  assertions) so the new file doesn't inherit the flake.
+  botController.test.js was left untouched (not in today's scope).
+  OPTIONS for the planner: (a) approve a minimal engine fix + SRS note —
+  needs a recovery-rule decision (e.g. extend the special case to <=5 alive,
+  or a forced-chaos/stalemate rule when the eligible pool is empty at the
+  start of a round); (b) keep the engine as-is and make the botController
+  integration tests tolerant the same way in a follow-up; (c) document only.
+- **Run locally without Mongo (verbatim):**
+  `cd backend && LOCAL_MODE=1 node index.js` (or `LOCAL_MODE=true`).
+  Without LOCAL_MODE, a failed/timed-out (>5s) Mongo connect auto-falls back
+  to the in-memory store for the process lifetime. In both memory modes game
+  state does NOT persist across restarts.
+- **Deviations:** none from the dispatch. One question raised (dead-end
+  handling above) — logged here per the ask-once rule.
