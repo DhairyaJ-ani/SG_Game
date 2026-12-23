@@ -118,6 +118,12 @@ together at game start into one deck. No rebalancing (standard rules).
 | 4th | Execution | Execution | Execution |
 | 5th | Execution | Execution | Execution |
 
+  - **CLARIFICATION (2026-12-23):** the Election term-limit special case
+    ("exactly 5 players remain alive") is extended to **5 OR FEWER** players
+    alive — at 3-4 alive the original wording could leave an empty eligible
+    pool with no recovery, so with <=5 alive only the last elected Chancellor
+    is ineligible and the last elected President may be renominated.
+
   - **Investigate Loyalty**: President picks a player; that player's
     Party Membership (Liberal or Fascist -- NEVER whether they are
     specifically Hitler) is shown to the President only. No player

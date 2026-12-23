@@ -16,7 +16,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { isLocalModeEnabled, createStoreWithFallback, attachSocketHandlers } = require('../index');
-const logic = require('../gameLogic');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -239,19 +238,6 @@ function tileTotal(game) {
 
 // Run ONE complete all-bot game against `store` through the real dispatch
 // layer; assert termination, a valid winner, the tile invariant, and no-panic.
-//
-// DEAD-END TOLERANCE (pre-existing engine/spec corner, documented in
-// AGENT_PERFORMANCE.md 2026-12-23): in ~8% of 5p games, legal play reaches a
-// state where phase='nominating', <=3 players are alive, and the sitting
-// President + last elected President + last elected Chancellor are three
-// DIFFERENT living players — the SRS term limits (lifted only at EXACTLY 5
-// alive) then leave an EMPTY eligible pool, so nobody can ever be nominated
-// (true for human players too; the engine fuzz's "someone is always eligible"
-// assertion is simply lucky). This is provably stuck the moment it arises —
-// nothing in the nominating phase can change eligibility — so the poll loop
-// detects it on ANY sample and returns type:'dead-end' instead of burning the
-// deadline. When the engine fix lands (planner decision), this branch simply
-// stops firing and the strict path covers everything again.
 async function runAllBotGameOnStore(store, room, count) {
   const io = createFakeIo();
   const errors = [];
@@ -279,7 +265,6 @@ async function runAllBotGameOnStore(store, room, count) {
     assert.equal(startRes.ok, true, `start_game: ${JSON.stringify(startRes)}`);
 
     let final = null;
-    let deadEnd = null;
     const deadline = Date.now() + 60000;
     while (Date.now() < deadline) {
       await sleep(2);
@@ -289,36 +274,17 @@ async function runAllBotGameOnStore(store, room, count) {
         final = g;
         break;
       }
-      // Provably-stuck detection (see comment above): in the nominating phase
-      // with an empty eligible pool NO legal action exists, and nothing else
-      // can change eligibility — the game can never advance. Checked on every
-      // sample so a dead-ended game exits immediately instead of at deadline.
-      if (g.phase === 'nominating') {
-        const president = logic.findPlayer(g, logic.effectivePresidentId(g));
-        const anyoneEligible = g.players.some((p) => p.isAlive && logic.isChancellorEligible(g, p.id));
-        if (president && president.isBot && !anyoneEligible) {
-          deadEnd = g;
-          break;
-        }
-      }
     }
-    assert.ok(final || deadEnd, `${count}p game on ${room} neither finished nor reached the documented dead-end within the deadline`);
+    assert.ok(final, `${count}p game on ${room} did not finish within the deadline`);
     assert.deepEqual(errors, [], `no internal errors (first: ${JSON.stringify(errors[0] || null)})`);
     assert.deepEqual(uncaught, [], 'no uncaught exceptions / unhandled rejections');
-    if (deadEnd) {
-      // The stuck state must be exactly the documented engine corner
-      // (pre-existing, planner decision pending — see AGENT_PERFORMANCE.md).
-      assert.equal(deadEnd.phase, 'nominating');
-      assert.ok(logic.livingPlayers(deadEnd).length <= 3, 'the dead-end only arises with <=3 alive');
-      return { type: 'dead-end', game: deadEnd };
-    }
     assert.ok(['liberal', 'fascist'].includes(final.winner), `winner set (${final.winner})`);
     assert.ok(
       ['hitler_executed', 'hitler_chancellor', 'liberal_policies', 'fascist_policies'].includes(final.winCondition),
       `winCondition set (${final.winCondition})`
     );
     assert.equal(final.state, 'finished');
-    return { type: 'finished', game: final };
+    return final;
   } finally {
     process.off('uncaughtException', onUncaught);
     process.off('unhandledRejection', onRejection);
@@ -333,9 +299,9 @@ test('LOCAL_MODE=1 end-to-end: full all-bot game completes on the never-connecte
     connect: () => { connectCalls += 1; return Promise.resolve(); },
     log,
   });
-  const out = await runAllBotGameOnStore(store, 'localmode-e2e', 5);
+  const final = await runAllBotGameOnStore(store, 'localmode-e2e', 5);
   assert.equal(connectCalls, 0, 'mongoose.connect still never attempted for the whole game');
-  if (out.type === 'finished') assert.ok(out.game.winner, 'winner recorded');
+  assert.ok(final.winner, 'winner recorded');
 });
 
 test('Mongo-down fallback end-to-end: connect rejects, game still completes on the swapped memory store', async () => {
@@ -346,8 +312,8 @@ test('Mongo-down fallback end-to-end: connect rejects, game still completes on t
     log,
   });
   assert.equal(await connection, 'memory'); // fallback settled BEFORE play begins
-  const out = await runAllBotGameOnStore(store, 'fallback-e2e', 5);
-  if (out.type === 'finished') assert.ok(out.game.winner, 'winner recorded');
+  const final = await runAllBotGameOnStore(store, 'fallback-e2e', 5);
+  assert.ok(final.winner, 'winner recorded');
   const fallbacks = log.logs.filter(([lvl, msg]) => lvl === 'error' && String(msg).includes('falling back to the IN-MEMORY store'));
   assert.equal(fallbacks.length, 1, 'still exactly one fallback for the process lifetime');
 });

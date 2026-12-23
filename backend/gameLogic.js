@@ -162,15 +162,25 @@ function effectivePresidentId(game) {
 
 // SRS "Election": the most recently ELECTED President and the most recently
 // ELECTED Chancellor are both ineligible to be nominated as Chancellor —
-// EXCEPT the special case: when exactly 5 players are alive, only the most
+// EXCEPT the special case: when 5 OR FEWER players are alive, only the most
 // recently elected CHANCELLOR is ineligible (the last elected President MAY be
 // renominated). Term limits only ever restrict Chancellor nominations.
+//
+// CLARIFICATION/EXTENSION (planner ruling, 2026-12-23): the SRS special case
+// originally read "exactly 5 players remain alive". At 3-4 living players it
+// could leave an EMPTY eligible pool — sitting President (self-nomination ban)
+// plus a DISTINCT last-elected pair excludes every living player, and the SRS
+// defines no recovery for that state (~8% of 5p games in seeded simulation
+// stalled there). Extending the lift to <=5 alive caps exclusions at 2
+// (self-ban + last elected Chancellor) out of >=3 living players — 3 alive is
+// the engine's floor (max 2 Execution powers per game) — so the pool is
+// provably never empty. See the clarification note in SRS.md.
 //
 // SELF-NOMINATION IS FORBIDDEN (review ruling, 2026-12-23): the canonical
 // Secret Hitler rule is that the President nominates one OTHER player as
 // Chancellor candidate. SRS.md never stated this explicitly (a spec gap), so
 // the sitting President is excluded from eligibility HERE, at EVERY player
-// count — including the 5-alive special case, which lifts only the TERM
+// count — including the <=5-alive special case, which lifts only the TERM
 // LIMITS, never the self-nomination ban.
 function isChancellorEligible(game, playerId) {
   const p = findPlayer(game, playerId);
@@ -180,9 +190,12 @@ function isChancellorEligible(game, playerId) {
   // player who is ACTING as President — that player is equally barred, which
   // stays consistent with nominateChancellor's actor gate.)
   if (playerId === effectivePresidentId(game)) return false;
-  const fiveAliveSpecialCase = livingCount(game) === 5;
+  // 5-OR-FEWER-alive special case (ruling 2026-12-23; was "exactly 5"):
+  // lifts ONLY the last-elected-President limit, never the self-nomination
+  // ban and never the last-elected-Chancellor limit.
+  const termLimitLift = livingCount(game) <= 5;
   if (playerId === game.lastElectedChancellorId) return false;
-  if (!fiveAliveSpecialCase && playerId === game.lastElectedPresidentId) return false;
+  if (!termLimitLift && playerId === game.lastElectedPresidentId) return false;
   return true;
 }
 

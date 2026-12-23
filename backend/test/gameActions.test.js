@@ -294,13 +294,32 @@ test('term limits: the 5-alive special case lifts ONLY the President limit', () 
   game2.lastElectedChancellorId = 'p3';
   assertRejected(game2, () => nominate(game2, 3), actions.ERR.NOT_ELIGIBLE, '5-alive: last elected Chancellor still limited');
 
-  // 6 alive: BOTH limits apply (special case is EXACTLY 5 alive).
+  // 6 alive: BOTH limits apply (the special case needs <=5 alive).
   const game3 = makeGame({ count: 7, hitler: 6, fascists: [0, 1] });
   game3.players[6].isAlive = false;
   game3.lastElectedPresidentId = 'p4';
   game3.lastElectedChancellorId = 'p3';
   assertRejected(game3, () => nominate(game3, 4), actions.ERR.NOT_ELIGIBLE, '6-alive: President limit applies');
   assertRejected(game3, () => nominate(game3, 3), actions.ERR.NOT_ELIGIBLE, '6-alive: Chancellor limit applies');
+});
+
+test('regression (dead-end ruling 2026-12-23): the 3-alive/3-distinct-parties state is nominatable, not stuck', () => {
+  // The exact stuck state the seeded fuzz hit in ~8% of 5p games (first:
+  // seed 43): 3 alive, sitting President + last ELECTED President + last
+  // ELECTED Chancellor all DIFFERENT. Under "exactly 5 alive" every living
+  // player was ineligible and the game could never advance. The <=5-alive
+  // extension makes the last elected President nominatable again, so the
+  // eligible pool is provably never empty.
+  const game = makeGame({ count: 5 });
+  game.players[3].isAlive = false;
+  game.players[4].isAlive = false;
+  game.lastElectedPresidentId = 'p1';
+  game.lastElectedChancellorId = 'p2';
+  assert.equal(logic.livingCount(game), 3);
+  assertRejected(game, () => nominate(game, 0), actions.ERR.NOT_ELIGIBLE, 'sitting President still self-barred');
+  assertRejected(game, () => nominate(game, 2), actions.ERR.NOT_ELIGIBLE, 'last elected Chancellor still limited');
+  assert.equal(nominate(game, 1).ok, true, 'last elected President is eligible at <=5 alive (dead-end closed)');
+  assertTileInvariant(game, 'after dead-end regression nominate');
 });
 
 // ============================================================================
@@ -1106,6 +1125,9 @@ test('full games: seeded random play at 5/7/9 players always terminates with a v
           const presidentId = logic.effectivePresidentId(game);
 
           if (game.phase === 'nominating') {
+            // Structural since the 2026-12-23 term-limit clarification
+            // (<=5 alive lifts only the President limit): at most 2 exclusions
+            // (self-nomination + last elected Chancellor) out of >=3 living.
             const eligible = living.filter((p) => logic.isChancellorEligible(game, p.id));
             assert.ok(eligible.length > 0, 'someone is always eligible to be Chancellor');
             const target = randomPick(eligible);

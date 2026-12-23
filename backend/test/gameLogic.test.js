@@ -165,7 +165,7 @@ test('isChancellorEligible: term limits + 5-living special case + dead players',
 
   // 6 alive (7 seats, 1 executed): special case does NOT apply — both limited.
   game.players[6].isAlive = false;
-  assert.equal(logic.isChancellorEligible(game, 'p1'), false, 'special case is EXACTLY 5 alive');
+  assert.equal(logic.isChancellorEligible(game, 'p1'), false, 'special case requires <=5 alive');
 
   // 5 alive (7 seats, 2 executed): ONLY the last elected Chancellor is limited.
   game.players[5].isAlive = false;
@@ -228,6 +228,39 @@ test('isChancellorEligible: the sitting President is NEVER an eligible nominee (
   assert.equal(logic.effectivePresidentId(gDead), 'p2');
   assert.equal(logic.isChancellorEligible(gDead, 'p2'), false, 'acting President is barred');
   assert.equal(logic.isChancellorEligible(gDead, 'p0'), true);
+});
+
+test('isChancellorEligible: <=5-alive extension closes the empty-pool dead-end (ruling 2026-12-23)', () => {
+  // The exact state that dead-ended ~8% of 5p games under the old "exactly 5
+  // alive" wording: 3 alive where the sitting President, the last ELECTED
+  // President and the last ELECTED Chancellor are three DIFFERENT living
+  // players — every living player was excluded and no legal action could
+  // change eligibility. The special case now lifts the President limit at
+  // <=5 alive, capping exclusions at 2 (self-nomination + last elected
+  // Chancellor) out of the engine's floor of 3 living players.
+  const game = mkGame(5, null, { lastElectedPresidentId: 'p1', lastElectedChancellorId: 'p2' });
+  game.players[3].isAlive = false;
+  game.players[4].isAlive = false;
+  assert.equal(logic.livingCount(game), 3);
+  assert.equal(logic.isChancellorEligible(game, 'p0'), false, 'sitting President barred at ANY count (self-nomination)');
+  assert.equal(logic.isChancellorEligible(game, 'p2'), false, 'last elected Chancellor still limited at <=5 alive');
+  assert.equal(logic.isChancellorEligible(game, 'p1'), true, 'last elected President MAY be renominated at 3 alive (was the dead-end)');
+  assert.ok(game.players.some((p) => p.isAlive && logic.isChancellorEligible(game, p.id)), 'eligible pool never empty');
+
+  // 4 alive: same lift.
+  const g4 = mkGame(6, null, { lastElectedPresidentId: 'p1', lastElectedChancellorId: 'p2' });
+  g4.players[4].isAlive = false;
+  g4.players[5].isAlive = false;
+  assert.equal(logic.livingCount(g4), 4);
+  assert.equal(logic.isChancellorEligible(g4, 'p1'), true, '4-alive: last elected President eligible');
+  assert.equal(logic.isChancellorEligible(g4, 'p2'), false, '4-alive: last elected Chancellor still limited');
+
+  // 6 alive: unchanged — BOTH limits still apply (the boundary is now <=5).
+  const g6 = mkGame(7, null, { lastElectedPresidentId: 'p1', lastElectedChancellorId: 'p2' });
+  g6.players[6].isAlive = false;
+  assert.equal(logic.livingCount(g6), 6);
+  assert.equal(logic.isChancellorEligible(g6, 'p1'), false, '6 alive: President limit still applies');
+  assert.equal(logic.isChancellorEligible(g6, 'p2'), false, '6 alive: Chancellor limit still applies');
 });
 
 // ============================================================================

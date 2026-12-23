@@ -306,3 +306,55 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   state does NOT persist across restarts.
 - **Deviations:** none from the dispatch. One question raised (dead-end
   handling above) — logged here per the ask-once rule.
+
+---
+
+## 2026-12-23 — Term-limit dead-end fix: special case "exactly 5 alive" → "<=5 alive" (planner ruling)
+
+- **Model:** llamacpp/qwen4-64k-fastlane (fast lane)
+- **Task:** implement the approved ruling (option a) on the nominating
+  dead-end found during the localMode work: at livingCount <= 5, lift ONLY
+  the last-elected-President limit (last-elected-Chancellor limit and the
+  self-nomination ban stay unconditional).
+- **Change (backend/gameLogic.js, isChancellorEligible):**
+  `fiveAliveSpecialCase = livingCount(game) === 5` →
+  `termLimitLift = livingCount(game) <= 5`. Structurally caps exclusions at
+  2 out of >=3 alive (the engine's floor), so the eligible pool can never
+  be empty. AUDIT: no other backend code path encodes this rule —
+  assignRoles is range-keyed (5-6/7-8/9-10) and gameActions.js's
+  `fascistPolicies === 5` veto unlock is a policy-count rule; both
+  intentionally untouched. botController consumes isChancellorEligible
+  (single source of truth), so bots/vetoes follow automatically.
+- **Tests:**
+  - New regression tests: gameLogic.test.js (3-alive dead-end state now
+    nominatable; 4-alive lift; 6-alive boundary unchanged) and
+    gameActions.test.js (the exact 3-alive/3-distinct-parties state:
+    self-ban + Chancellor limit still reject, last elected President
+    nomination accepted, tile invariant holds).
+  - Stale "EXACTLY 5" wording updated in existing assertions/comments.
+  - The gameActions fuzz assertion `eligible.length > 0` is now STRUCTURAL
+    — commented as such (was passing by luck before this fix).
+  - localMode.test.js: dead-end tolerance from the previous entry REMOVED —
+    strict "game finishes with a valid winner" assertions restored (the
+    stuck state is no longer reachable). botController.test.js needed no
+    change (it never had tolerance code; its 60s deadline is a generic
+    bound and now always completes well inside it).
+- **SRS.md:** one clarification bullet added next to the community-compiled
+  power-table section (per ruling — "same category of note, near that
+  section"); the table and all existing text unchanged.
+- **Verification (all real):**
+  - The exact seeded fuzz that previously found the dead-end re-run
+    (400x 5p random-legal games, pure gameActions level): **32 dead-ends →
+    0**. (7p/9p were 0/400 before and after — they never hit the corner.)
+  - Touched files (gameLogic, gameActions, botController, localMode):
+    75/75 pass, exit 0.
+  - FULL suite `node --test backend/test/*.test.js` **5 consecutive runs:
+    93/93 pass, exit 0 every run** (the ~8% flake is GONE, not reduced;
+    each run includes 3 all-bot 5p games — botController x1, localMode x2).
+- **Flagged (out of scope per ruling — "no other files"):** the web frontend
+  mirrors the OLD rule: web/src/rules.js:26,37 (`livingPlayers(state).length
+  !== 5`) and web/src/components/PhasePanels.jsx:29 (`=== 5` label). With
+  the backend now lifting at <=5, the UI would wrongly disable/label the
+  last-elected-President button at 3-4 alive. One-line follow-up when
+  approved: `!== 5` → `> 5` (rules.js x2) + the label condition/text.
+- **Deviations:** none.
