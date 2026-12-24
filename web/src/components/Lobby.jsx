@@ -64,7 +64,10 @@ export default function Lobby({ game }) {
   };
 
   return (
-    <section className="panel">
+    // lobby-panel class = scoping hook for the short-viewport compact CSS
+    // (index.css @media (max-height: 450px)); .panel/.player-list alone are
+    // shared with the in-game panels, which must NOT be affected.
+    <section className="panel lobby-panel">
       <h2>Lobby</h2>
       <p>
         Room code: <strong className="room-code">{state.roomId}</strong> — share

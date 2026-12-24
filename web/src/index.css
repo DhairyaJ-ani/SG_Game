@@ -582,3 +582,86 @@ input {
     padding: 16px;
   }
 }
+
+/* --- short-viewport compact: JOIN + LOBBY only (2026-12-24 QA finding) ----------
+   Mobile landscape (QA: 844x390) and any viewport <=450px tall: the Join card
+   (~424px) and a 5+ player Lobby (~558px) overflowed the viewport, pushing the
+   Join button / connection status and the Start game button below the fold.
+   HEIGHT-ONLY query (no orientation clause — the defect is viewport HEIGHT;
+   this also covers short desktop windows). Strictly scoped to .join-app /
+   .join-panel and .lobby-panel: the nomination/voting/legislative/executive
+   panels were QA-confirmed fine in landscape and are deliberately NOT touched.
+   Appended LAST so compact values win over the width-query defaults where both
+   apply (e.g. 568x320 SE landscape); input/button FONT-SIZE is never touched
+   here (the iOS 16px zoom floor lives in the width-query section above).
+   Budget (scripted 2026-12-24): join ~283px and lobby ~371px of a 390px
+   viewport — both FIT with margin. KNOWN LIMITATION: chrome (topbar/footer/
+   .app padding) is fixed-px, so viewports below ~360px tall (320px SE
+   landscape) can still scroll slightly in the lobby. */
+@media (max-height: 450px) {
+  /* --- Join screen: tighten the vertical rhythm (~140px saved vs the ~424px card) --- */
+  .join-app {
+    padding-top: 4px;
+    padding-bottom: 8px;
+  }
+
+  .join-panel {
+    padding: 10px 16px;
+    gap: 6px;
+  }
+
+  .join-panel h1 {
+    font-size: 1.3em;
+  }
+
+  /* both the description paragraph and the backend/connection status line */
+  .join-panel p.muted {
+    font-size: 12px;
+    line-height: 1.25;
+  }
+
+  .join-panel label {
+    gap: 2px;
+  }
+
+  /* vertical padding only — font-size deliberately untouched (iOS zoom floor) */
+  .join-panel input {
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+
+  .join-panel button {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  /* --- Lobby: the player list scrolls INSIDE a height-capped container, so the
+     header, room code and Start game / Add Bot stay visible at ANY player count
+     (bounded for 5-10 players — this is why an internal-scroll cap was chosen
+     over a two-column list, which would still grow with seat count) --- */
+  .lobby-panel {
+    padding: 10px 16px;
+    gap: 6px;
+  }
+
+  /* 20vh ~= 78px at a 390px-tall viewport; scales with the viewport */
+  .lobby-panel .player-list {
+    max-height: 20vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    gap: 3px;
+  }
+
+  /* flex-shrink:0 keeps rows at natural height so the CONTAINER scrolls
+     instead of squashing flex items */
+  .lobby-panel .player-list li {
+    padding: 4px 10px;
+    flex-shrink: 0;
+  }
+
+  /* the <5-player waiting hint is non-essential in compact mode — the count
+     line ("N players — 5-10 required to start") stays and conveys the same */
+  .lobby-panel > p.muted.small {
+    display: none;
+  }
+}
