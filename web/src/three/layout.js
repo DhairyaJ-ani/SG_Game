@@ -81,6 +81,19 @@ export function fascistBoardVariant(playerCount) {
 // Board-local position of enacted policy tile i (0-based, fill order).
 // The board group is translated to BOARD_PLACEMENT + tabletop; no rotation,
 // so world position = placement + this local offset.
+//
+// (2026-12-24 board-artwork recalibration — DELIBERATELY UNCHANGED VALUES:
+// these positions stay anchored to the PHYSICAL recess geometry cut into the
+// slab (a tile must sit in its recess; the recess floor z=0.012 and pitch are
+// the .sculta hard constraints, re-pinned by glbContract.test.js). The board
+// artwork is applied as a contain-fit decal over the slab top (artwork.js
+// BOARD_TEXTURE_PATHS / BOARD_ARTWORK_Z), NOT as a re-projection of the slot
+// math, so artwork-slot vs tile alignment is APPROXIMATE: the printed track's
+// exact pixel position in the source photos was not measured (text-only
+// session, planner cut pixel analysis). A real screenshot review should
+// confirm the tiles read as sitting in the printed slots and fine-tune the
+// pitch/offset here (and/or the decal placement) if they do not. See
+// AGENT_PERFORMANCE.md.)
 export function tileSlotPosition(board, i) {
   if (board === 'liberal') {
     if (!Number.isInteger(i) || i < 0 || i >= LIBERAL_SLOTS) {

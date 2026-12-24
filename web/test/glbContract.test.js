@@ -15,6 +15,8 @@ import {
   ARTWORK_FIT_H,
   ARTWORK_FIT_W,
   TEXTURE_PATHS,
+  BOARD_TEXTURE_PATHS,
+  BOARD_ARTWORK_Z,
   TILE_ARTWORK_Z,
   fitArtworkRect,
 } from '../src/three/artwork.js';
@@ -247,4 +249,48 @@ test('policy_tile recess floor/rim heights pin the decal offset (and there are n
   // the decal approach EXISTS because the tile has no UVs — if a future regen
   // adds them, update artwork.js/models.js rationale rather than ignore this
   assert.ok(!attrs.includes('TEXCOORD_0'), 'policy_tile.glb grew TEXCOORD_0 — artwork.js decal rationale is stale');
+});
+
+// ---- board artwork contract (2026-12-24 board-artwork task) -----------------
+// The real board images are applied at runtime as DECAL PLANES over the slab
+// top (src/three/artwork.js BOARD_TEXTURE_PATHS + models.js useBoardArtwork),
+// pre-processed ONCE into landscape JPEGs under public/textures/. The liberal
+// board is the full image; each fascist variant is one of the source's 3
+// side-by-side player-count columns (planner decision 2026-12-24). Pinned here
+// so a missing/renamed texture or a drifted path fails the suite without a
+// browser. NOTE: the column split + rotation direction are best-effort (the
+// source photos were never viewed — text-only session); a real screenshot
+// review must confirm they read correctly (see AGENT_PERFORMANCE.md).
+test('board artwork textures exist under public/textures and are JPEGs', () => {
+  const want = {
+    liberal: 'board_liberal.jpg',
+    board_fascist_5_6: 'board_fascist_5_6.jpg',
+    board_fascist_7_8: 'board_fascist_7_8.jpg',
+    board_fascist_9_10: 'board_fascist_9_10.jpg',
+  };
+  for (const [key, name] of Object.entries(want)) {
+    assert.equal(BOARD_TEXTURE_PATHS[key], `/textures/${name}`, `BOARD_TEXTURE_PATHS.${key} drifted`);
+    const file = `${TEXTURES_DIR}${name}`;
+    assert.ok(fs.existsSync(file), `missing ${file} (regenerate from repo-root assets/Boards/)`);
+    const head = fs.readFileSync(file).subarray(0, 3);
+    assert.deepEqual([...head], [0xff, 0xd8, 0xff], `${name}: not a JPEG (no FFD8FF magic)`);
+  }
+});
+
+test('board decal floats above the 0.016 slab top and contain-fits without stretch', () => {
+  // slab top is board-local z=0.016 (board_*.sculta box depth / manifest);
+  // the decal must clear it without z-fighting (same margin idea as TILE_ARTWORK_Z)
+  assert.ok(
+    BOARD_ARTWORK_Z > 0.016 && BOARD_ARTWORK_Z < 0.017,
+    `BOARD_ARTWORK_Z=${BOARD_ARTWORK_Z} not just above the 0.016 slab top`,
+  );
+  // current generated decal dimensions (board_liberal 2048x680, a fascist
+  // single-column strip 2048x271) — contain-fit must preserve aspect and fill
+  // one axis exactly (never stretch), and stay inside the slab footprint.
+  const liberalArt = fitArtworkRect(2048, 680, 0.5, 0.17);
+  assert.ok(Math.abs(liberalArt[0] / liberalArt[1] - 2048 / 680) < 1e-9, 'liberal board decal stretched');
+  assert.ok(liberalArt[0] <= 0.5 + 1e-12 && liberalArt[1] <= 0.17 + 1e-12, 'liberal decal exceeds slab');
+  const fascArt = fitArtworkRect(2048, 271, 0.54, 0.17);
+  assert.ok(Math.abs(fascArt[0] / fascArt[1] - 2048 / 271) < 1e-9, 'fascist board decal stretched');
+  assert.ok(fascArt[0] <= 0.54 + 1e-12 && fascArt[1] <= 0.17 + 1e-12, 'fascist decal exceeds slab');
 });

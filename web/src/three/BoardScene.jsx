@@ -9,9 +9,9 @@
 // holder-only private card arrays) and lets React reconciliation do the rest.
 import { useMemo } from 'react';
 import { Html } from '@react-three/drei';
-import { useModel, tintedMaterial, useTileArtwork, NODE_NAMES } from './models';
+import { useModel, tintedMaterial, useTileArtwork, useBoardArtwork, NODE_NAMES } from './models';
 import { woodGrainMaterial } from './woodTexture';
-import { TILE_ARTWORK_Z } from './artwork';
+import { TILE_ARTWORK_Z, BOARD_ARTWORK_Z } from './artwork';
 import {
   TABLE,
   BOARD_PLACEMENT,
@@ -70,13 +70,24 @@ function Seats({ state }) {
   );
 }
 
-function BoardSlab({ model, slabName, labelsName, placement }) {
+// A board = the GLB slab (tinted body + recesses) PLUS the real board artwork
+// as a decal plane floated just above the slab top (models.js useBoardArtwork /
+// artwork.js BOARD_ARTWORK_Z). The .sculta text3d labels node is deliberately
+// NOT rendered any more — the printed artwork replaces it. (The labels node
+// still exists in the GLB, so the glbContract manifest is unchanged; this is a
+// render-time bypass, not an asset regen.)
+function BoardSlab({ model, slabName, placement, artwork }) {
   const slab = model.nodes[slabName];
-  const labels = model.nodes[labelsName];
   return (
     <group position={[placement.x, placement.y, TABLE.topZ]}>
       <mesh geometry={slab.geometry} material={slab.material} />
-      <mesh geometry={labels.geometry} material={labels.material} />
+      {artwork && (
+        <mesh
+          geometry={artwork.geometry}
+          material={artwork.material}
+          position={[0, 0, BOARD_ARTWORK_Z]}
+        />
+      )}
     </group>
   );
 }
@@ -93,19 +104,21 @@ function PolicyBoards({ state }) {
         ? 'boardFascist78'
         : 'boardFascist910';
   const fascist = useModel(fascKey);
+  // real board artwork decals: liberal + the selected fascist variant's column
+  const boardArt = useBoardArtwork();
   return (
     <group>
       <BoardSlab
         model={liberal}
         slabName={NODE_NAMES.boardLiberal}
-        labelsName={NODE_NAMES.boardLiberalLabels}
         placement={BOARD_PLACEMENT.liberal}
+        artwork={boardArt.liberal}
       />
       <BoardSlab
         model={fascist}
         slabName={NODE_NAMES.boardFascist}
-        labelsName={NODE_NAMES.boardFascistLabels}
         placement={BOARD_PLACEMENT.fascist}
+        artwork={boardArt[variant]}
       />
     </group>
   );

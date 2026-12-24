@@ -13,8 +13,10 @@ import { MeshStandardMaterial, PlaneGeometry, SRGBColorSpace } from 'three';
 import {
   TEXTURE_PARTIES,
   TEXTURE_PATHS,
+  BOARD_TEXTURE_PATHS,
   fitArtworkRect,
 } from './artwork';
+import { BOARD_SIZES } from './layout';
 
 // ---- coordinate-frame bridge (2026-12-24 live-QA frame fix) --------------
 // The Sculta compiler ALREADY converts geometry to the glTF-standard Y-up
@@ -92,7 +94,7 @@ export function preloadAllModels() {
   Object.values(MODEL_PATHS).forEach((url) => useGLTF.preload(url));
   // textures suspend the WHOLE BoardScene subtree (one shared Suspense
   // boundary) — preloading avoids a visible pop on the first game_update
-  useTexture.preload(Object.values(TEXTURE_PATHS));
+  useTexture.preload([...Object.values(TEXTURE_PATHS), ...Object.values(BOARD_TEXTURE_PATHS)]);
 }
 
 // The GLBs ship neutral placeholder materials (seat_neutral, tile_neutral —
@@ -129,6 +131,46 @@ export function useTileArtwork() {
         // white base color: the artwork IS the color (no double-tint like
         // tintedMaterial applies to the tile body underneath)
         material: new MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0 }),
+        geometry: new PlaneGeometry(w, h),
+      };
+    });
+    return out;
+  }, [textures]);
+}
+
+// ---- board artwork (2026-12-24 board-artwork task) --------------------------
+// Loads the pre-processed board decal textures (artwork.js BOARD_TEXTURE_PATHS)
+// and builds ONE decal material+geometry per board variant, contain-fit into
+// the slab top (layout.js BOARD_SIZES) so the art is never stretched. Suspends
+// until the images load (safe: BoardScene renders inside Scene.jsx's
+// <Suspense>, and preloadAllModels() warms the cache at boot). Returns
+// { liberal, board_fascist_5_6, board_fascist_7_8, board_fascist_9_10 }.
+// All four load together (small JPEGs) so the hook call stays stable across
+// variant switches — PolicyBoards only RENDERS the liberal + selected variant.
+const BOARD_ARTWORK_KEYS = Object.freeze([
+  'liberal',
+  'board_fascist_5_6',
+  'board_fascist_7_8',
+  'board_fascist_9_10',
+]);
+
+export function useBoardArtwork() {
+  const textures = useTexture(BOARD_ARTWORK_KEYS.map((k) => BOARD_TEXTURE_PATHS[k]));
+  return useMemo(() => {
+    const out = {};
+    BOARD_ARTWORK_KEYS.forEach((key, i) => {
+      // clone before configuring (mutates OUR instance, not the shared
+      // loader-cache object); THREE clones share the Source so the image
+      // still uploads to the GPU once — same pattern as useTileArtwork.
+      const tex = textures[i].clone();
+      tex.colorSpace = SRGBColorSpace;
+      tex.anisotropy = 4;
+      const fitW = key === 'liberal' ? BOARD_SIZES.liberal : BOARD_SIZES.fascist;
+      const [w, h] = fitArtworkRect(tex.image.width, tex.image.height, fitW, BOARD_SIZES.depth);
+      out[key] = {
+        // white base: the board artwork IS the color (the tinted slab body
+        // underneath stays as the frame, exactly like the policy-tile decals)
+        material: new MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0 }),
         geometry: new PlaneGeometry(w, h),
       };
     });

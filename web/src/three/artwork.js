@@ -57,3 +57,35 @@ export function fitArtworkRect(imgW, imgH, fitW = ARTWORK_FIT_W, fitH = ARTWORK_
   }
   return [w, h];
 }
+
+// ---- board artwork (2026-12-24 board-artwork task) --------------------------
+// Real board images from repo-root assets/Boards/, pre-processed ONCE (PIL;
+// the generation script is not committed) into landscape decal textures under
+// public/textures/:
+//   - board_liberal.jpg   = Board_Liberal.jpg (1360x4096) rotated 90 deg CW.
+//   - board_fascist_*.jpg = Board_Facist.jpg (1030x2600) split into its 3
+//     side-by-side player-count COLUMNS, each rotated 90 deg CW. Column split
+//     is the planner's 2026-12-24 decision: equal thirds of the 1030px width —
+//     col1 x[0,343)=9-10, col2 x[343,686)=7-8, col3 x[686,1030)=5-6 (left to
+//     right). A single pixel probe (x850-950/y250-350, dark_frac 0.0 = no
+//     dense linework) was consistent with that default order.
+// Applied as DECAL PLANES over the slab top — same rationale + orientation
+// convention as the policy-tile decals above (image-up -> script +y/north).
+// CAVEAT (best-effort, needs a real screenshot review): the column split and
+// the CW rotation direction were NOT verified visually (text-only session);
+// if a board renders rotated/mirrored or the wrong column shows for a variant,
+// fix the PIL pre-process or this mapping — see AGENT_PERFORMANCE.md.
+// Contain-fit keeps the art undistorted; the slab's own tinted material frames
+// it (a fascist single-column strip letterboxes more because one column is a
+// long thin track, not a full board).
+export const BOARD_TEXTURE_PATHS = Object.freeze({
+  liberal: '/textures/board_liberal.jpg',
+  board_fascist_5_6: '/textures/board_fascist_5_6.jpg',
+  board_fascist_7_8: '/textures/board_fascist_7_8.jpg',
+  board_fascist_9_10: '/textures/board_fascist_9_10.jpg',
+});
+
+// Board slabs are 0.016 m thick, bottom-referenced (top at board-local
+// z=0.016 — board_*.sculta box() / glbContract manifest). The decal floats
+// 0.3 mm above the top: the same no-z-fighting margin as TILE_ARTWORK_Z.
+export const BOARD_ARTWORK_Z = 0.0163;
