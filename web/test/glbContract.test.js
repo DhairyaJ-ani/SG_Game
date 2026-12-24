@@ -81,3 +81,71 @@ test('every model file in public/models is covered by the manifest (no drift)', 
   const onDisk = fs.readdirSync(MODELS_DIR).filter((f) => f.endsWith('.glb')).sort();
   assert.deepEqual(onDisk, Object.keys(MANIFEST).sort());
 });
+
+// ---- coordinate-frame contract (added by the 2026-12-24 live-QA fix) -------
+// The MANIFEST sizes above are the SCRIPT frame (meters, Z-up, as authored in
+// web/assets-src/*.sculta — extras.sculta.size is compiler-reported in that
+// frame). The compiled POSITION data, however, is Y-UP: the Sculta compiler
+// bakes in Rx(-90deg), i.e. gltf = (x_script, z_script, -y_script), because
+// glTF mandates Y-up. The old contract test only checked extras.sculta.size
+// and never compared it against the vertex data, so this mismatch passed
+// silently and rendered the whole scene sideways (Scene.jsx's Z-up->Y-up
+// wrapper double-counted the compiler's rotation: boards "floated", enacted
+// tiles buried, labels mirrored — live QA 2026-12-24).
+//
+// models.js converts geometry back to the script frame at load (Rx(+90deg),
+// guarded/idempotent) so the wrapper + placement math apply uniformly. The
+// two tests below pin the FILE-side convention so the bridge can neither be
+// dropped nor doubled without failing here:
+//   1. file bbox extents must equal the script sizes with y/z SWAPPED
+//      (file y = script z = vertical, file z = script y);
+//   2. bottom-referenced assets must start at file y = 0 (grounded placement
+//      depends on it; markers/labels legitimately float above their bases).
+function extents(gltf, nodeName) {
+  const node = gltf.nodes.find((n) => n.name === nodeName);
+  const acc = gltf.accessors[gltf.meshes[node.mesh].primitives[0].attributes.POSITION];
+  return {
+    min: acc.min,
+    x: acc.max[0] - acc.min[0],
+    y: acc.max[1] - acc.min[1],
+    z: acc.max[2] - acc.min[2],
+  };
+}
+
+test('compiled geometry is Y-up: file extents = script sizes with y/z swapped', () => {
+  for (const [file, entry] of Object.entries(MANIFEST)) {
+    const gltf = readGlbJson(`${MODELS_DIR}${file}`);
+    for (const [nodeName, size] of Object.entries(entry.nodes)) {
+      if (!size) continue;
+      const e = extents(gltf, nodeName);
+      const [sx, sy, sz] = size; // script frame (x, y, z)
+      assert.ok(Math.abs(e.x - sx) <= EPS, `${file}:${nodeName} file x-extent ${e.x} != script ${sx}`);
+      if (sz != null) {
+        assert.ok(Math.abs(e.y - sz) <= EPS, `${file}:${nodeName} file y-extent ${e.y} != script z ${sz} (Y-up file convention)`);
+      }
+      if (sy != null) {
+        assert.ok(Math.abs(e.z - sy) <= EPS, `${file}:${nodeName} file z-extent ${e.z} != script y ${sy} (Y-up file convention)`);
+      }
+    }
+  }
+});
+
+test('bottom-referenced assets start at file y=0 (grounded placement)', () => {
+  const GROUNDED = {
+    'table.glb': ['table'],
+    'seat.glb': ['seat'],
+    'policy_tile.glb': ['policy_tile'],
+    'board_liberal.glb': ['board_liberal'],
+    'board_fascist_5_6.glb': ['board_fascist'],
+    'board_fascist_7_8.glb': ['board_fascist'],
+    'board_fascist_9_10.glb': ['board_fascist'],
+    'tracker.glb': ['tracker_rail'],
+  };
+  for (const [file, nodes] of Object.entries(GROUNDED)) {
+    const gltf = readGlbJson(`${MODELS_DIR}${file}`);
+    for (const nodeName of nodes) {
+      const e = extents(gltf, nodeName);
+      assert.ok(Math.abs(e.min[1]) <= EPS, `${file}:${nodeName} file y-min ${e.min[1]} != 0 (not bottom-referenced?)`);
+    }
+  }
+});

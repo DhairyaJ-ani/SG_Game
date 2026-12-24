@@ -614,3 +614,67 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
 - **Deviations:** none. (The scratch calc script was workspace-root untracked
   and deleted before commit; the write tool rejected /tmp/opencode for tool
   writes this session, shell redirection still worked.)
+
+---
+
+## 2026-12-24 — Live-QA bug fix: GLB frame mismatch (boards floating / labels mirrored / tiles buried)
+
+- **Model:** llamacpp/qwen4-64k-fastlane (consolidated dispatch; bugs 1-3 first).
+- **One root cause, three symptoms.** The Sculta compiler ALREADY converts
+  geometry to glTF-standard Y-up at export (bakes Rx(-90deg):
+  `gltf=(x_s, z_s, -y_s)`), while BoardScene/layout.js place everything in the
+  SCRIPT frame (Z-up) and Scene.jsx's `rotation-x=-PI/2` wrapper converts
+  script-frame PLACEMENTS to world. The wrapper therefore double-counted the
+  compiler's rotation: objects landed at the right spot but rotated 90° —
+  script-vertical axis pointing horizontally. Computed consequences (scratch
+  scripts, deleted after; all numbers reproducible from the GLB accessors):
+  table rendered as a vertical wall (world y -0.45..0.45, z -0.745..0);
+  board slabs as side-standing plates floating at y 0.66..0.83 above it
+  (QA bug 1); enacted tiles — placed at the (correct) recess spot — ended up
+  INSIDE the tipped slab's volume, i.e. invisible (QA bug 3, "tiles don't
+  render"; the payload/counts were never the problem); label glyphs faced
+  world -z (north, away from the south camera) + upside-down = mirrored
+  (QA bug 2). Seats lay sideways; private cards stood on edge.
+- **Why it slipped through:** glbContract.test.js validated
+  `extras.sculta.size` — compiler-reported metadata in the SCRIPT frame
+  ([1.4, 0.9, 0.745] for the table) — and never compared it against the
+  POSITION accessor data (Y-up: vertical on axis 1). The two frames
+  disagreed and nothing checked.
+- **Convention PROVEN from data, not memory:** board_liberal_labels'
+  asymmetric bbox (gltf z -0.0770..0.0645, y 0.0160..0.0220) matches the
+  script's title at y=+0.070±0.007 / slots at y=-0.058±0.0065 / extrusion
+  z 0.016..0.022 EXACTLY under `gltf=(x_s, z_s, -y_s)` (0.070+0.007=0.077,
+  0.058+0.0065=0.0645 — four-decimal agreement). The .sculta scripts and
+  BoardScene.jsx placement were BOTH correct — no GLB regeneration needed,
+  no rotation hack; the root cause layer is the load-time frame bridge.
+- **Fix (single choke point):** models.js `toScriptFrame()` — each loaded
+  geometry gets `rotateX(+PI/2)` (exact inverse of the compiler's baked
+  rotation; rotates positions AND normals, det=+1 so winding/lighting stay
+  correct) exactly once per cached geometry, guarded by
+  `geometry.userData.scultaScriptFrame` (idempotent across the useGLTF
+  per-URL cache, StrictMode double-renders, and components sharing a model,
+  e.g. policyTile in EnactedTiles+PrivateCards). The wrapper and ALL
+  placement math (layout.js, BoardScene, cameraPresets) stay unchanged.
+  Misleading "Sculta exports Z-up as-is" comments corrected in Scene.jsx /
+  layout.js / models.js headers.
+- **Post-fix verification (simulated world placement, all assertions PASS):**
+  table horizontal top y=0.745; liberal slab rests ON tabletop 0.745..0.761;
+  labels on slab top 0.761..0.767 with face normal +y (up), read dir +x,
+  glyph-up -z (north) = correct non-mirrored reading orientation for the
+  south camera; enacted tile 0.757..0.765 = protrudes exactly the designed
+  4mm above the 0.761 board top inside its recess; seats stand 0..0.66 on
+  the floor; tracker rail 0.745..0.757 on the table; private cards float
+  FLAT 0.800..0.808.
+- **Permanent contract tests (+2 in glbContract.test.js):** (1) file bbox
+  extents must equal the script-frame manifest sizes with y/z SWAPPED
+  (pins the compiler's Y-up bake); (2) bottom-referenced assets must start
+  at file y=0 (pins grounded placement). Either half of the bridge being
+  dropped or doubled now fails the suite.
+- **Verification:** `node --test test/*.test.js` -> 34/34 pass (32 prior +
+  2 new), exit 0; `npm run build` exit 0; `npm run lint` exit 0.
+- **NOT verified:** final visual confirmation (text-only agent) — the math
+  and contract tests make the geometry correct by construction, but a real
+  screenshot pass should confirm boards/labels/tiles on screen.
+- **Known negligible drift (documented, not changed):** cameraPresets.test.js
+  footprints model tracker top at y=0.762 vs actual 0.767 (5mm) and card top
+  0.805 vs 0.808 (3mm) — immaterial against >=12.6% frustum margins.

@@ -9,6 +9,42 @@
 // Keep the two in sync.
 import { useGLTF } from '@react-three/drei';
 
+// ---- coordinate-frame bridge (2026-12-24 live-QA frame fix) --------------
+// The Sculta compiler ALREADY converts geometry to the glTF-standard Y-up
+// frame at export: it bakes in Rx(-90deg), i.e. gltf = (x_script, z_script,
+// -y_script). Proven against the compiled files: the table's POSITION data
+// spans y 0..0.745 (vertical) with z ±0.45 (depth), and board_liberal_labels'
+// asymmetric bbox (z -0.0770..0.0645) exactly matches the script's title at
+// y=+0.070 / slots at y=-0.058 under that map (glbContract.test.js now pins
+// both facts).
+//
+// BoardScene/layout.js, however, place everything in the SCRIPT frame
+// (Z-up: TABLE.topZ=0.745, board placement y=north, ...), and Scene.jsx's
+// rotation-x=-PI/2 wrapper converts those script-frame placements to world.
+// Feeding the wrapper already-Y-up geometry double-counts the compiler's
+// rotation: objects land at the right SPOT but rotated 90° — their script
+// vertical axis points horizontally (live QA 2026-12-24: policy boards
+// "floating" above the table, enacted tiles buried inside the slab volumes,
+// board labels facing away/mirrored, seats lying sideways).
+//
+// The fix: convert each loaded geometry BACK to the script frame (Rx(+90deg),
+// the exact inverse — rotates positions AND normals, det=+1 so winding and
+// lighting stay correct) exactly once per cached geometry. The wrapper and
+// all placement math stay unchanged. The userData guard makes this idempotent
+// across useGLTF's per-URL cache, StrictMode double-renders and the multiple
+// components that share one model (e.g. policyTile).
+const SCRIPT_FRAME_KEY = 'scultaScriptFrame';
+
+function toScriptFrame(gltf) {
+  gltf.scene?.traverse((o) => {
+    const g = o.geometry;
+    if (!g || g.userData[SCRIPT_FRAME_KEY]) return;
+    g.rotateX(Math.PI / 2); // gltf Y-up -> script Z-up
+    g.userData[SCRIPT_FRAME_KEY] = true;
+  });
+  return gltf;
+}
+
 export const MODEL_PATHS = Object.freeze({
   table: '/models/table.glb',
   seat: '/models/seat.glb',
@@ -39,7 +75,8 @@ export const NODE_NAMES = Object.freeze({
 export function useModel(key) {
   const path = MODEL_PATHS[key];
   if (!path) throw new Error(`useModel: unknown model key "${key}"`);
-  return useGLTF(path);
+  // toScriptFrame is idempotent+guarded (see above) — safe on every render.
+  return toScriptFrame(useGLTF(path));
 }
 
 // Kick off every GLB fetch up-front so Suspense resolves before the first

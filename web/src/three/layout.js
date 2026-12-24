@@ -1,9 +1,12 @@
 // layout.js — pure scene-layout math for 3d-scene-integration-001.
 // No three.js / React imports: everything here is testable in plain node
-// (web/test/layout.test.js). All coordinates are in the ASSET coordinate
-// frame: meters, Z-up — Scene.jsx wraps the whole scene in a rotation-x=-PI/2
-// group because three.js is Y-up while Sculta exports Z-up as-is (verified:
-// GLB node transforms carry no rotation).
+// (web/test/layout.test.js). All coordinates are in the SCRIPT/asset frame:
+// meters, Z-up — Scene.jsx wraps the whole scene in a rotation-x=-PI/2 group
+// that converts these script-frame placements to the Y-up three.js world
+// (NOTE: the compiled GLB geometry is axis-converted to Y-up by the Sculta
+// compiler itself; models.js converts it back to this script frame at load —
+// see the models.js / Scene.jsx headers and glbContract.test.js for the full
+// frame contract).
 //
 // Geometry constants are copied from the .sculta script headers (the
 // authoritative source for asset dimensions); web/test/glbContract.test.js

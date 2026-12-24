@@ -1,10 +1,18 @@
 // Scene.jsx — the react-three-fiber root (3d-scene-integration-001).
 //
-// Coordinate systems: Sculta exports Z-up and the GLB node transforms carry
-// NO rotation (verified against the compiled files), while three.js/R3F is
-// Y-up — so the entire scene graph is wrapped in a single rotation-x=-PI/2
-// group (maps asset +z to world +y). All BoardScene/layout math stays in the
-// asset frame; the camera and lights live OUTSIDE the wrapper in world space.
+// Coordinate frames (corrected by the 2026-12-24 live-QA frame fix): the
+// Sculta compiler ALREADY exports geometry in the glTF-standard Y-up frame
+// (it bakes in Rx(-90deg); the old "Sculta exports Z-up as-is" note here was
+// wrong — node transforms are indeed rotation-free, but the POSITION data is
+// axis-converted). BoardScene/layout.js place things in the SCRIPT frame
+// (meters, Z-up — table top z=0.745 etc.), and three.js/R3F is Y-up, so:
+//   - the scene-root wrapper below (rotation-x=-PI/2) converts script-frame
+//     PLACEMENTS to world space (asset +z up -> world +y up);
+//   - models.js converts each loaded GEOMETRY back to the script frame
+//     (Rx(+90deg), once, guarded) so wrapper + placement apply uniformly.
+// Dropping either half double-counts or cancels the compiler's rotation and
+// renders every object sideways (see models.js header for the QA symptoms).
+// The camera and lights live OUTSIDE the wrapper in world space.
 //
 // Camera: drei <CameraControls makeDefault> (STS.md's first option). A
 // useEffect on state.phase calls setLookAt(...preset, enableTransition=true)
