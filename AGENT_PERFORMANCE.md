@@ -1380,3 +1380,90 @@ owed). Branch agent/game-engine-001, oldest -> newest.
 - The Rematch button's visual placement/style was not browser-QA'd
   (text-only session) — it follows the existing plain-`<button>` convention
   (global styling), same as Lobby's Start.
+
+## 2026-12-24 (bug-fix dispatch): live-QA rematch incident — root causes + fixes
+
+### Incident (live browser QA, 5 players: QATester + Bot1..4, Bot4 executed
+mid-game, game ended 5 Liberal policies)
+1. Rematch click -> "Starting rematch..." reverted after ~5 s with NO error.
+2. Reload/rejoin -> "Game over — waiting for the final role reveal..."
+   placeholder: no results table, no Rematch button.
+3. Stored roster showed only 4 players — Bot4 missing.
+4. Four console errors on the reconnect (none before).
+
+### Root causes (investigated, not guessed)
+- Symptom 1 (silent revert): GameOver.jsx ignored the emit ack result, and
+  useGame's ack-timeout path (NO_ACK, 10 s) surfaces nothing by itself —
+  only the NOT_CONNECTED path self-surfaces inside emit. Any failure mode
+  (missing handler on the server, timeout, rule rejection racing the
+  listener) reverted the button silently. QA's "~5 s" does not exactly match
+  the 10 s NO_ACK timer (approximate timing or transport-level loss); with
+  no request_rematch handler registered (version-skewed deployment — see
+  symptom 3), the ack simply never arrives and the client eventually times
+  out. Fixed: GameOver inspects the ack and calls showError on ok:false
+  (banner renders "CODE (request_rematch): message" via App.jsx).
+- Symptom 2 (dead-end placeholder): game_over is emitted ONLY after an
+  action settles; join_room never re-sent the reveal, so any client that
+  (re)joins a finished room has gameOver===null and GameOver's placeholder
+  branch early-returns before the Rematch button. Structural, reproducible
+  through the real dispatch layer (the new repro test's red pin). Fixed two
+  ways: (a) backend — join_room re-emits the game_over reveal per-socket
+  for finished rooms (gameOverPayload extracted so the broadcast and the
+  catch-up share ONE builder); (b) frontend — the placeholder branch now
+  renders the shared rematchControls, so the finished screen can never
+  dead-end even if a reveal is missed.
+- Symptom 3 (4-player roster): NOT reproducible from any committed backend
+  code. Exhaustive history check: zero occurrences of players.filter ever
+  touched gameActions.js (gameLogic.js's is the read-only livingPlayers
+  helper since 12a66ca; index.js's is the read-only GC liveness check in
+  b13247e); no players.splice anywhere in history; the only players
+  reassignment ever committed is the rematch's fresh.players =
+  game.players; join_room's write path is push-only; both store adapters
+  are faithful clones. Conclusion: a deployment-side artifact — the
+  deployed process/document diverged from this branch's committed history
+  (consistent with symptom 1's missing handler: frontend newer than
+  backend). The new end-to-end test now PINS the 5-player invariant through
+  the exact QA scenario, so any recurrence against committed code fails CI.
+  Recommend redeploying both tiers from one commit and re-QA.
+- Test-flake found and fixed during this work: the QA repro test initially
+  raced the production bot scheduler — scheduleBotIfAny fires after EVERY
+  successful action (index.js) and the harness's 0-1 ms botDelay let a bot
+  nominate during send()'s flush window (~1-in-8 runs: phase already
+  'voting' at the post-execution assertion). attach() now takes a botDelay
+  parameter; the QA test pins it to 10 s (timers are unref'd — never fires
+  inside the test, never holds the process open). The GC bot-race tests
+  keep the near-zero default on purpose.
+
+### Changes
+- backend/index.js: gameOverPayload(game) extracted from emitGameOver;
+  join_room re-sends it per-socket when phase==='finished' (only existing
+  players can reach that branch — new joins are rejected GAME_IN_PROGRESS).
+- web/src/components/GameOver.jsx: explicit failed-ack surfacing via
+  showError; rematchControls (button + hint) shared by BOTH the placeholder
+  and full-reveal branches.
+- backend/test/roomLifecycle.test.js: joinSeat helper; attach() graceMs +
+  botDelay parameters; NEW end-to-end QA-repro test (execution -> stacked-
+  draw legislative session -> 5-Liberal victory -> disconnect-all -> rejoin
+  as QATester (same stable playerId + re-sent 5-player reveal) -> rematch
+  -> clean 'waiting' with ALL 5 players incl. revived Bot4 (role cleared,
+  isAlive/hasVoted/currentVote reset, fresh 17-tile deck, every tracked
+  field swept) -> start_game works; tile-count invariant 17 asserted at
+  three checkpoints; no internal errors through the whole flow).
+
+### Verification
+- Repro test RED before the backend fix ("reconnected socket receives the
+  game_over reveal" — actual undefined), GREEN after.
+- node --test backend/test/*.test.js -> 108/108 pass exit 0 (x2 runs).
+- roomLifecycle.test.js alone 12/12 consecutive passes exit 0 (flake fixed;
+  pre-fix flake rate observed ~1-in-8).
+- node --test web/test/*.test.js -> 61/61 pass exit 0; web build exit 0
+  (281 ms); oxlint exit 0. No new dependencies.
+
+### Known limitations / not verified
+- The deployed-version-skew explanation for symptom 3 is the only
+  consistent hypothesis, but the deployment artifact itself is not
+  inspectable from the repo — flagged for the planner (redeploy + re-QA).
+- QA's "~5 s" revert timing vs the 10 s NO_ACK constant: not resolvable
+  from the repo; both failure paths are now surfaced explicitly regardless.
+- No browser QA in this text-only session; the placeholder-branch button
+  placement follows the existing panel conventions.

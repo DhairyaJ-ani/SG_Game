@@ -125,12 +125,26 @@ async function send(socket, event, payload) {
   return result;
 }
 
-function attach(io, store, errors, warns) {
+function attach(io, store, errors, warns, graceMs = GRACE_MS, botDelay = { min: 0, max: 1 }) {
   attachSocketHandlers(io, store, {
     log: silentLog(errors, warns),
-    botDelay: { min: 0, max: 1 }, // near-zero bot delays (same as botController tests)
-    emptyRoomGraceMs: GRACE_MS, // near-zero grace: deletion tests stay fast
+    botDelay, // default near-zero (same as botController tests); callers that
+    // drive bot seats' actions EXPLICITLY pass a huge delay instead — see the
+    // QA-repro test's comment for the race this avoids.
+    emptyRoomGraceMs: graceMs, // near-zero grace: deletion tests stay fast
   });
+}
+
+// Join one seat (human or bot) and return its socket. Bot seats get a socket
+// in the test harness purely so votes/actions can be emitted deterministically
+// (production bots act through the controller with no socket).
+async function joinSeat(io, room, username, isBot) {
+  const s = createFakeSocket(io);
+  io._connect(s);
+  const res = await send(s, 'join_room', isBot ? { roomId: room, username, isBot: true } : { roomId: room, username });
+  assert.equal(res.response.ok, true, `join ${username}@${room}: ${JSON.stringify(res.response)}`);
+  assert.equal(res.ackCount, 1);
+  return s;
 }
 
 // Join one human socket into a room; returns the socket + ack response.
@@ -373,4 +387,184 @@ test('request_rematch: a finished game below 5 players is rejected at the socket
   assert.match(rej.response.message, /5-10/);
   assert.equal(store._games.get('rematch-small').phase, 'finished', 'game stays finished on rejection');
   assert.deepEqual(errors, [], 'no internal errors');
+});
+
+// ============================================================================
+// QA-incident repro (2026-12-24 live browser QA): the exact reported session —
+// 5 players (QATester + Bot1..4), Bot4 EXECUTED mid-game, game ends via 5
+// Liberal policies, player hits "Rematch", reloads, rejoins. Asserts through
+// the REAL dispatch layer:
+//   (a) the execution -> liberal-victory flow keeps the document intact
+//       (5 players throughout; the executed seat stays, isAlive=false);
+//   (b) a player who RELOADS and rejoins a FINISHED room is re-sent the
+//       game_over reveal — without it, GameOver.jsx's placeholder branch
+//       ("waiting for the final role reveal…") is a dead end: no table, no
+//       Rematch button (the exact QA-reported stuck state);
+//   (c) the rematch from the reconnected socket yields a clean 'waiting'
+//       room with ALL FIVE original players (incl. revived Bot4), and the
+//       existing start_game flow then works.
+// The reveal re-send assertion (b) is the red-before-fix pin: join_room must
+// re-emit game_over for finished rooms (backend fix, 2026-12-24).
+// ============================================================================
+
+test('QA repro: execution -> liberal-policy victory -> rejoin finished room -> rematch keeps all 5 players', async () => {
+  const io = createFakeIo();
+  const errors = [];
+  const store = createMemoryStore();
+  // graceMs 5000: generous — the rejoin step disconnects every socket and the
+  // test finishes in milliseconds. botDelay HUGE (10s): this test drives the
+  // bot seats' actions EXPLICITLY, but the production bot scheduler also
+  // fires after every successful action (index.js scheduleBotIfAny) — with
+  // the default 0-1ms test delay it would nominate/vote on its own DURING
+  // send()'s flush window and race the explicit actions (observed ~1-in-8:
+  // phase already 'voting' at the post-execution assertion, 2026-12-24).
+  // Timers are unref'd, so a 10s delay simply never fires inside the test
+  // and never holds the process open.
+  attach(io, store, errors, [], 5000, { min: 10000, max: 11000 });
+
+  // Seats: QATester (human) + Bot1..Bot4 — join order = seating order.
+  const human = await joinHuman(io, 'qa-repro', 'QATester');
+  const botSockets = [];
+  for (let i = 1; i <= 4; i++) botSockets.push(await joinSeat(io, 'qa-repro', `Bot${i}`, true));
+
+  // Craft the QA mid-game state, tile-invariant-consistent (deck+discard+
+  // enacted == 17 at every step): 4L+4F enacted (8), deck 9 = [L,L,F | F x6]
+  // (the president draws the top 3), pendingPower=execution with QATester as
+  // sitting president, presidentIndex=0. Roles follow the exact 5p
+  // composition (3L+1F+1H): QATester=L, Bot1=F, Bot2=L, Bot3=hitler,
+  // Bot4=L — so executing Bot4 does NOT end the game (he is not Hitler) and
+  // the Hitler-as-Chancellor instant win cannot fire (Bot2 is the Chancellor).
+  const doc = store._games.get('qa-repro');
+  const ids = doc.players.map((p) => p.id);
+  const roles = ['liberal', 'fascist', 'liberal', 'hitler', 'liberal'];
+  doc.players.forEach((p, i) => {
+    p.role = roles[i];
+    p.isAlive = true;
+    p.hasVoted = false;
+    p.currentVote = null;
+  });
+  Object.assign(doc, {
+    state: 'playing',
+    phase: 'executive_action',
+    pendingPower: 'execution',
+    presidentIndex: 0,
+    liberalPolicies: 4,
+    fascistPolicies: 4,
+    electionTracker: 0,
+    vetoUnlocked: false,
+    deck: ['liberal', 'liberal', 'fascist', 'fascist', 'fascist', 'fascist', 'fascist', 'fascist', 'fascist'],
+    discard: [],
+    presidentCards: [],
+    chancellorCards: [],
+    lastElectedPresidentId: null,
+    lastElectedChancellorId: null,
+    winner: null,
+    winCondition: null,
+  });
+
+  // 1) QATester (sitting president holding the execution power) executes
+  //    Bot4 mid-game. The seat STAYS in the roster with isAlive=false.
+  const exec = await send(human, 'use_execution', { targetId: ids[4] });
+  assert.equal(exec.response.ok, true, `use_execution: ${JSON.stringify(exec.response)}`);
+  let g = store._games.get('qa-repro');
+  assert.equal(g.players.length, 5, 'roster still 5 after an execution');
+  assert.equal(g.players.find((p) => p.id === ids[4]).isAlive, false, 'Bot4 is dead but still seated');
+  assert.equal(g.phase, 'nominating', 'a fresh election begins after the execution');
+
+  // 2) Bot1 (the rotated-in president) nominates Bot2; all 4 LIVING players
+  //    vote ja (3 needed) -> elected; the president draws the stacked top 3.
+  const nom = await send(botSockets[0], 'nominate_chancellor', { chancellorId: ids[2] });
+  assert.equal(nom.response.ok, true, `nominate_chancellor: ${JSON.stringify(nom.response)}`);
+  for (const s of [human, botSockets[0], botSockets[1], botSockets[2]]) {
+    const v = await send(s, 'cast_vote', { vote: 'ja' });
+    assert.equal(v.response.ok, true, `cast_vote: ${JSON.stringify(v.response)}`);
+  }
+  g = store._games.get('qa-repro');
+  assert.equal(g.phase, 'legislative_president');
+  assert.deepEqual(g.presidentCards, ['liberal', 'liberal', 'fascist'], 'stacked top-3 draw');
+  assert.equal(g.deck.length + g.discard.length + g.liberalPolicies + g.fascistPolicies
+    + g.presidentCards.length + g.chancellorCards.length, 17, 'tile invariant mid-legislative');
+
+  // 3) Bot1 discards the Fascist; Bot2 enacts a Liberal -> 5th Liberal ->
+  //    LIBERAL VICTORY (QA's exact ending), game_over reveal fires.
+  const pd = await send(botSockets[0], 'president_discard', { cardIndex: 2 });
+  assert.equal(pd.response.ok, true, `president_discard: ${JSON.stringify(pd.response)}`);
+  g = store._games.get('qa-repro');
+  assert.equal(g.phase, 'legislative_chancellor');
+  const cd = await send(botSockets[1], 'chancellor_discard', { cardIndex: 0 });
+  assert.equal(cd.response.ok, true, `chancellor_discard: ${JSON.stringify(cd.response)}`);
+  g = store._games.get('qa-repro');
+  assert.equal(g.phase, 'finished');
+  assert.equal(g.winner, 'liberal');
+  assert.equal(g.winCondition, 'liberal_policies');
+  assert.equal(g.liberalPolicies, 5);
+  assert.equal(g.deck.length + g.discard.length + g.liberalPolicies + g.fascistPolicies, 17, 'tile invariant at game end');
+  assert.equal(g.players.length, 5, 'roster still 5 at game end');
+
+  const reveal = human.emitted.filter((e) => e.event === 'game_over').pop();
+  assert.ok(reveal, 'game_over reveal emitted at game end');
+  assert.equal(reveal.payload.players.length, 5, 'reveal covers all 5 players (QA saw the executed Bot4 row)');
+  assert.equal(reveal.payload.players.find((p) => p.id === ids[4]).isAlive, false);
+
+  // 4) QA's reload+rejoin: EVERY socket disconnects (full page reload), a
+  //    new socket rejoins as QATester. It must rebind the SAME stable player
+  //    id AND be re-sent the game_over reveal — without the re-send the
+  //    GameOver placeholder is a dead end (no table, no Rematch button).
+  for (const s of [human, ...botSockets]) disconnectSocket(io, s);
+  await flush();
+  const rejoined = createFakeSocket(io);
+  io._connect(rejoined);
+  const joinRes = await send(rejoined, 'join_room', { roomId: 'qa-repro', username: 'QATester' });
+  assert.equal(joinRes.response.ok, true, `rejoin: ${JSON.stringify(joinRes.response)}`);
+  assert.equal(joinRes.response.playerId, ids[0], 'rebind to the SAME stable player id');
+  const reveal2 = rejoined.emitted.filter((e) => e.event === 'game_over').pop();
+  assert.ok(reveal2, 'reconnected socket receives the game_over reveal (rejoin must not dead-end)');
+  assert.equal(reveal2.payload.players.length, 5, 'the re-sent reveal covers all 5 players');
+
+  g = store._games.get('qa-repro');
+  assert.equal(g.phase, 'finished', 'the rejoin left the document untouched');
+  assert.equal(g.players.length, 5, 'the rejoin did not touch the roster');
+
+  // 5) Rematch from the RECONNECTED socket: a clean 'waiting' room with ALL
+  //    FIVE original players (incl. the previously-executed Bot4, revived).
+  const rm = await send(rejoined, 'request_rematch', {});
+  assert.equal(rm.response.ok, true, `request_rematch: ${JSON.stringify(rm.response)}`);
+  g = store._games.get('qa-repro');
+  assert.equal(g.phase, 'waiting');
+  assert.equal(g.state, 'waiting');
+  assert.equal(g.roomId, 'qa-repro');
+  assert.equal(g.players.length, 5, 'ALL 5 players kept (incl. executed Bot4)');
+  assert.deepEqual(g.players.map((p) => p.id), ids, 'same stable ids in the same seats');
+  const revived = g.players.find((p) => p.id === ids[4]);
+  assert.ok(revived, 'Bot4 present after the rematch');
+  assert.equal(revived.isAlive, true, 'Bot4 revived');
+  assert.equal(revived.role, null, 'Bot4 role cleared');
+  assert.equal(revived.hasVoted, false);
+  assert.equal(revived.currentVote, null);
+  assert.equal(g.deck.length, 17, 'fresh deck');
+  assert.equal(g.deck.filter((t) => t === 'liberal').length, 6, 'deck composition: 6 liberal');
+  assert.equal(g.deck.filter((t) => t === 'fascist').length, 11, 'deck composition: 11 fascist');
+  assert.deepEqual(g.discard, [], 'discard cleared');
+  assert.equal(g.winner, null);
+  assert.equal(g.winCondition, null);
+  assert.equal(g.liberalPolicies, 0);
+  assert.equal(g.fascistPolicies, 0);
+  assert.equal(g.electionTracker, 0);
+  assert.equal(g.vetoUnlocked, false);
+  assert.deepEqual(g.investigatedPlayerIds, []);
+  assert.equal(g.pendingPower, null);
+  assert.deepEqual(g.presidentCards, []);
+  assert.deepEqual(g.chancellorCards, []);
+  assert.equal(g.lastElectedPresidentId, null);
+  assert.equal(g.lastElectedChancellorId, null);
+
+  // 6) The EXISTING start_game flow then works with the revived roster.
+  const start = await send(rejoined, 'start_game', {});
+  assert.equal(start.response.ok, true, `start_game after rematch: ${JSON.stringify(start.response)}`);
+  g = store._games.get('qa-repro');
+  assert.equal(g.phase, 'nominating');
+  assert.ok(g.players.every((p) => p.role), 'roles reassigned for the new game');
+  assert.equal(g.players.find((p) => p.id === ids[4]).isAlive, true, 'Bot4 alive for the new game');
+
+  assert.deepEqual(errors, [], 'no internal errors through the whole QA-repro flow');
 });

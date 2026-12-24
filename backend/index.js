@@ -111,8 +111,14 @@ async function broadcastGameState(io, game) {
 }
 
 // Game over = full role reveal (SRS/STS): everyone sees every role now.
-async function emitGameOver(io, game) {
-  const payload = {
+// The payload is built by ONE function used by BOTH the broadcast at game
+// end AND the per-socket catch-up re-send in join_room: a player who
+// reloads/rejoins a FINISHED room only gets game_update (phase='finished'),
+// so without the re-send the client's game_over state is null and the
+// GameOver screen dead-ends on "waiting for the final role reveal…" with
+// no table and no Rematch button (live QA incident, 2026-12-24).
+function gameOverPayload(game) {
+  return {
     winner: game.winner,
     winCondition: game.winCondition,
     roles: game.players.reduce((acc, p) => {
@@ -121,7 +127,10 @@ async function emitGameOver(io, game) {
     }, {}),
     players: game.players.map((p) => ({ id: p.id, username: p.username, isAlive: p.isAlive })),
   };
-  io.to(game.roomId).emit('game_over', payload);
+}
+
+async function emitGameOver(io, game) {
+  io.to(game.roomId).emit('game_over', gameOverPayload(game));
 }
 
 // ============================================================================
@@ -504,6 +513,17 @@ function attachSocketHandlers(io, store, options = {}) {
           await store.saveGame(game);
           done({ ok: true, playerId: player.id, username: player.username });
           await broadcastGameState(io, game);
+          // Finished-room catch-up (2026-12-24 QA-incident fix): re-send the
+          // game_over reveal to the (re)joined socket. Only existing players
+          // can reach here for a finished game (new joins are rejected with
+          // GAME_IN_PROGRESS above), and other room members already have the
+          // reveal, so this is per-socket, not a broadcast. Without it a
+          // player reloading into a finished room is stuck on GameOver's
+          // placeholder ("waiting for the final role reveal…") with no
+          // results table and no Rematch button.
+          if (game.phase === 'finished') {
+            socket.emit('game_over', gameOverPayload(game));
+          }
         } catch (err) {
           log.error('[game-engine] join_room failed:', err);
           const res = { ok: false, code: gameActions.ERR.INTERNAL, message: 'internal error' };
