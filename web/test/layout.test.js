@@ -94,13 +94,6 @@ test('fascistBoardVariant mirrors backend powerGroupForPlayerCount boundaries', 
 });
 
 test('tileSlotPosition matches .sculta slot math and recess constants', () => {
-  // 2026-12-24 board-artwork: these values are PINNED TO THE PHYSICAL RECESS
-  // geometry (the .sculta cut boxes + recess floor) and are deliberately
-  // UNCHANGED by the board-texture task — the artwork is a contain-fit decal
-  // over the slab top, so artwork-slot vs tile alignment is approximate and
-  // pending a real screenshot review (see layout.js tileSlotPosition note +
-  // AGENT_PERFORMANCE.md). If a future task measures the printed track and
-  // re-anchors the slots, update these pins together with the .sculta recesses.
   // liberal: slotx(i) = (i - 2) * 0.088, i in 0..4
   nearVec3(tileSlotPosition('liberal', 0), [-0.176, 0.01, 0.012]);
   nearVec3(tileSlotPosition('liberal', 2), [0, 0.01, 0.012]);
