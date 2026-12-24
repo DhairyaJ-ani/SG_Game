@@ -30,6 +30,22 @@
 cd backend && npm install && node index.js
 ```
 
+### CORS_ORIGIN (required before any public deployment)
+
+By default the server allows **all origins** (`*`) — fine for local dev, but
+it must be locked down before deploying anywhere public. Set `CORS_ORIGIN`
+to a comma-separated list of allowed frontend origins (e.g. your real Vercel
+URL); it is enforced by both the Express HTTP layer and Socket.io, and the
+server logs a startup warning while it is unset:
+
+```bash
+CORS_ORIGIN="https://your-app.vercel.app,https://www.your-domain.com" node index.js
+```
+
+(A `.env` file works too — `dotenv` is loaded at startup.) Note: `join_room`
+also caps `roomId`/`username` at 40 characters (pre-deploy security review —
+unbounded-string vector).
+
 ### Running without MongoDB
 
 Set `LOCAL_MODE=1` (or `LOCAL_MODE=true`) to skip MongoDB entirely — no

@@ -235,6 +235,46 @@ test('join_room: payload validation rejects malformed joins cleanly', async () =
   assert.deepEqual(errors, [], 'no internal errors');
 });
 
+test('join_room: over-long roomId/username rejected (40-char cap, pre-deploy security review)', async () => {
+  const io = createFakeIo();
+  const errors = [];
+  const store = createMemoryStore();
+  attachSocketHandlers(io, store, { log: silentLog(errors) });
+  const s = createFakeSocket(io);
+  io._connect(s);
+
+  // 41 chars: over the cap -> INVALID_PAYLOAD, exactly one ack, nothing stored.
+  // (The cap applies to the TRIMMED value — padding whitespace must not
+  // rescue an over-long identifier.)
+  for (const payload of [
+    { roomId: 'r'.repeat(41), username: 'ok' },
+    { roomId: 'ok', username: 'u'.repeat(41) },
+    { roomId: ` ${'r'.repeat(41)} `, username: 'ok' },
+    { roomId: 'ok', username: ` ${'u'.repeat(45)}\t` },
+  ]) {
+    const res = await send(s, 'join_room', payload);
+    assert.equal(res.response.ok, false, `rejects over-long payload ${JSON.stringify(payload).slice(0, 48)}...`);
+    assert.equal(res.response.code, 'INVALID_PAYLOAD');
+    assert.equal(res.ackCount, 1);
+  }
+  assert.equal(gameState(store, 'ok'), undefined, 'no game created by rejected joins');
+
+  // Boundary: EXACTLY 40 chars is accepted (cap is > 40, not >= 40) and the
+  // 40-char identifiers are what get stored (room key + username rebind).
+  const room40 = 'c'.repeat(40);
+  const name40 = 'd'.repeat(40);
+  const res40 = await send(s, 'join_room', { roomId: room40, username: name40 });
+  assert.equal(res40.response.ok, true, `40-char identifiers join cleanly: ${JSON.stringify(res40.response)}`);
+  assert.match(res40.response.playerId, UUID_RE);
+  assert.ok(gameState(store, room40), 'game created under the 40-char room key');
+  const s2 = createFakeSocket(io);
+  io._connect(s2);
+  const rejoin = await send(s2, 'join_room', { roomId: room40, username: name40 });
+  assert.equal(rejoin.response.ok, true, 'rejoin by the 40-char username rebinds');
+  assert.equal(rejoin.response.playerId, res40.response.playerId, 'same stable player id');
+  assert.deepEqual(errors, [], 'no internal errors');
+});
+
 test('join_room: creates the game, binds a stable UUID, broadcasts filtered state', async () => {
   const io = createFakeIo();
   const errors = [];

@@ -330,6 +330,20 @@ function attachSocketHandlers(io, store, options = {}) {
       const room = roomId.trim();
       const name = username.trim();
 
+      // Security review (pre-deploy): cap the STORED identifiers — closes the
+      // unbounded-string memory vector. Checked on the TRIMMED value (what
+      // gets stored/compared/used as the room key). Frontend inputs already
+      // cap at 32 (maxLength); 40 leaves headroom while rejecting
+      // pathological payloads.
+      if (room.length > 40) {
+        const res = { ok: false, code: gameActions.ERR.INVALID_PAYLOAD, message: 'roomId too long (max 40 characters)' };
+        return done(res);
+      }
+      if (name.length > 40) {
+        const res = { ok: false, code: gameActions.ERR.INVALID_PAYLOAD, message: 'username too long (max 40 characters)' };
+        return done(res);
+      }
+
       return withRoomLock(room, async () => {
         let game;
         try {
@@ -536,12 +550,22 @@ if (require.main === module) {
   const app = express();
   const server = http.createServer(app);
 
-  app.use(cors());
+  // CORS_ORIGIN: comma-separated allowed origins for production (e.g. the
+  // real Vercel frontend URL). Defaults to '*' for local dev only — set
+  // CORS_ORIGIN explicitly before deploying anywhere public.
+  const corsOrigin = process.env.CORS_ORIGIN
+    ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
+    : '*';
+  if (corsOrigin === '*') {
+    console.warn('[game-engine] CORS_ORIGIN not set — allowing ALL origins. Set CORS_ORIGIN to your real frontend URL before deploying publicly.');
+  }
+
+  app.use(cors({ origin: corsOrigin }));
   app.use(express.json());
 
   const io = new Server(server, {
     cors: {
-      origin: '*',
+      origin: corsOrigin,
     },
   });
 
