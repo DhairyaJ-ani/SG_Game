@@ -1264,3 +1264,119 @@ owed). Branch agent/game-engine-001, oldest -> newest.
   (modified), ARCHITECTURE.md.bak-llamacpp, opencode.json; plus 3 QA
   screenshots that appeared at repo root during QA (01_board_2fascist.png,
   02_board_2fascist_view.png, final_gameover.png — untracked, left alone).
+
+---
+
+## 2026-12-24 — game-engine-001 (ops: empty-room GC + request_rematch)
+
+- **Model:** llamacpp/qwen4-64k-fastlane (fast lane)
+- **Task:** Two user-dispatched items on the live LOCAL_MODE deployment:
+  (1) delete rooms from the store a short grace period after the LAST real
+  (non-bot) player disconnects, with reconnect cancellation; (2) a
+  `request_rematch` socket event + GameOver Rematch button resetting a
+  finished game to a fresh 'waiting' state keeping the same players.
+- Commits (branch `agent/game-engine-001`, atomic per item):
+  - `b13247e` feat(backend): empty-room GC — delete rooms once the last
+    REAL player disconnects.
+  - `1dc914b` feat: request_rematch — reset a finished game to 'waiting'
+    with the same players.
+  - (this docs commit) docs: AGENT_PERFORMANCE entry.
+
+### Item 1 — empty-room GC (memory/ops fix)
+- **Grace period: 45 000 ms** (`EMPTY_ROOM_GRACE_MS_DEFAULT`) — reasoning:
+  mid-point of the security review's sanctioned 30–60 s window; long enough
+  to survive a network blip, a phone app-switch, or a page reload (the
+  rebind-by-username reconnect cancels the deletion), short enough to bound
+  memory on the live deployment. Note socket.io itself only fires
+  `disconnect` after ~45 s of unreachability (25 s ping interval + 20 s
+  timeout), so end-to-end blip tolerance stays generous. Injectable via
+  `options.emptyRoomGraceMs` (tests inject 30 ms — same pattern as the
+  existing `botDelay` injection); timer `unref()`'d so it never holds the
+  process open.
+- Mechanism: `deleteGame(roomId)` added to BOTH store adapters (mongoose
+  `Game.deleteOne({roomId})`; memory `games.delete`) AND to the
+  `createStoreWithFallback` delegation proxy — the proxy explicitly lists
+  store methods, so missing it there would have silently broken deletion on
+  the Mongo-fallback path (caught during preflight by reading the proxy).
+- Disconnect handler schedules deletion iff ZERO real (non-bot) players have
+  a live socket in the room (`io.in(roomId).fetchSockets()` cross-referenced
+  with `socket.data.playerId`). Bots never count: they hold no acting socket
+  (Add Bot re-binds the human socket back — Lobby.jsx). Never fires for
+  sockets that never joined (no `data.roomId` → short-circuit), and never
+  for rooms that only ever had zero players.
+- Race closure (all three orderings safe):
+  - disconnect-check AND deletion both run under `withRoomLock`, and the
+    deletion RE-VERIFIES emptiness under the lock — a reconnect landing
+    exactly at timer expiry cannot be wiped (a join cancels the TIMER, but
+    an already-fired timer cannot be un-fired; the re-check is what makes
+    the window airtight).
+  - join_room's success path cancels the pending deletion under the same
+    room lock, so check-schedules-then-join and join-then-check both end
+    correct.
+  - Lock-serialized delete also prevents an in-flight action's `saveGame`
+    from resurrecting a deleted room; a dispatch landing AFTER the delete
+    no-ops via the existing NOT_IN_GAME path.
+- Bot-timer defense: the deletion clears the room's pending bot slot FIRST;
+  `scheduleBotIfAny` skips rooms in their grace window (defensive, logged
+  nowhere — silent skip).
+- Tests: `backend/test/roomLifecycle.test.js` (new, 6 GC tests) through the
+  REAL dispatch layer (fake io mirroring socketDispatch.test.js, including
+  `fetchSockets`; `disconnectSocket` removes the socket from rooms BEFORE
+  firing 'disconnect', matching real socket.io semantics the production
+  check relies on). Timer determinism per the suite's established pattern
+  (near-zero injectable grace + real-time sleeps with 5× margins — no fake
+  timers): deletion after grace; reconnect-within-grace cancels + rebinds
+  the SAME stable player id; no deletion while a second real player stays
+  connected, then deletes on their exit; bots don't keep a room alive;
+  never-joined socket is a no-op; an all-bot mid-play game (bot chain
+  actively running) deletes cleanly with every socket gone, with
+  uncaught-exception/unhandled-rejection collectors proving no-panic.
+
+### Item 2 — request_rematch
+- `gameActions.requestRematch(game, actorPlayerId)`: validate-before-mutate
+  on every path — membership (NOT_IN_GAME), `phase === 'finished'`
+  (WRONG_PHASE), roster 5–10 (WRONG_PHASE + clear message; players may have
+  left since the game ended, and start_game would reject that roster
+  anyway). The reset sweeps EVERY field from `logic.newGameFields` — the
+  same single source of truth `createGame` uses — so no counter/tracker/
+  power/term-limit/winner field can be forgotten; then installs a freshly
+  shuffled `createDeck()` (discard cleared by the sweep) and clears
+  per-player `role`/`isAlive`/`hasVoted`/`currentVote`. The players array
+  (stable ids/usernames/isBot) and roomId are KEPT; the existing
+  `start_game` flow takes over from 'waiting' with zero new logic.
+- Wiring: `request_rematch` in index.js's actions map (runAction
+  auto-wires ack/private-error handling). Bot-scheduler safe:
+  `planBotAction` returns null in 'waiting'/'finished' phases, verified by
+  reading botController.js before wiring.
+- Frontend: GameOver.jsx Rematch button (busy-guarded; emits
+  `request_rematch`; success re-renders the Lobby via the phase='waiting'
+  broadcast; rejections surface through the existing private game_error
+  banner — same convention as Lobby's start/addBot). Stale "finished games
+  cannot be restarted" footer replaced. App.jsx: NO change needed — its
+  `switch (state.phase)` routes waiting → Lobby on the broadcast (checked,
+  as the dispatch allowed a small adjustment only if needed).
+- Tests: gameActions.test.js +4 (dirty-finished-game builder proves the
+  reset sweeps every tracked field; roster kept + per-player cleared;
+  subsequent start_game works with seeded RNG; byte-identical rejection for
+  all six non-finished phases, below-5 rosters, and strangers) +
+  roomLifecycle.test.js +2 (socket-layer round-trip finished → rematch ack
+  ok → waiting → start_game → nominating with mid-game byte-identical
+  rejection; below-5 socket-layer rejection).
+
+### Verification + baselines
+- `node --test backend/test/*.test.js` → 107/107 pass exit 0 (95 baseline +
+  6 GC + 4 rematch unit + 2 rematch socket).
+- `node --test web/test/*.test.js` → 61/61 pass exit 0 (baseline held).
+- Web `npm run build` exit 0 (308 ms); `npm run lint` (oxlint) exit 0.
+- No new dependencies. Working tree clean after the three commits.
+
+### Known limitations / not verified
+- GC timing in production runs on the real 45 s default; tests exercise the
+  injectable 30 ms path (the production value itself is a constant, not
+  separately tested).
+- A room whose players ALL leave but whose game was never started still gets
+  GC'd on the first disconnect-with-zero-real-players check (correct: an
+  empty waiting room is garbage).
+- The Rematch button's visual placement/style was not browser-QA'd
+  (text-only session) — it follows the existing plain-`<button>` convention
+  (global styling), same as Lobby's Start.
