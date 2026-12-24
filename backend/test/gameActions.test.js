@@ -1259,3 +1259,117 @@ test('full games: seeded random play at 5/7/9 players always terminates with a v
     }
   }
 });
+// ============================================================================
+// request_rematch (2026-12-24 user-requested): reset a FINISHED game back to
+// a fresh 'waiting' state with the SAME players — validate-before-mutate.
+// ============================================================================
+
+// A finished game with every tracked field made DIRTY (non-initial values),
+// so the rematch reset is proven to sweep all of them.
+function makeFinishedGame(count) {
+  const game = makeGame({ count, hitler: 1, fascists: count >= 7 ? [2, 3] : [2] });
+  game.players[0].isAlive = false; // an executed player: must be revived
+  game.players[1].hasVoted = true;
+  game.players[1].currentVote = 'ja';
+  return Object.assign(game, {
+    phase: 'finished',
+    state: 'finished',
+    winner: 'liberal',
+    winCondition: 'liberal_policies',
+    liberalPolicies: 5,
+    fascistPolicies: 3,
+    electionTracker: 2,
+    vetoUnlocked: true,
+    pendingPower: null,
+    investigatedPlayerIds: ['p4'],
+    specialElectionActive: true,
+    specialElectionCallerId: 'p3',
+    presidentVetoVote: true,
+    chancellorVetoVote: false,
+    lastElectedPresidentId: 'p2',
+    lastElectedChancellorId: 'p3',
+    presidentCandidateId: 'p3',
+    chancellorId: 'p2',
+    presidentIndex: 4,
+    discard: ['fascist', 'liberal'],
+    presidentCards: ['liberal'],
+    chancellorCards: ['fascist', 'liberal'],
+  });
+}
+
+test('requestRematch: finished game resets to fresh waiting state, SAME players kept, then start_game works', () => {
+  const game = makeFinishedGame(6);
+  const rosterBefore = game.players.map((p) => ({ id: p.id, username: p.username, isBot: p.isBot }));
+  const roomIdBefore = game.roomId;
+
+  const res = actions.requestRematch(game, 'p0');
+  assert.equal(res.ok, true, `rematch rejected: ${JSON.stringify(res)}`);
+
+  // Back to a fresh 'waiting' state (newGameFields is the source of truth).
+  assert.equal(game.phase, 'waiting');
+  assert.equal(game.state, 'waiting');
+  assert.equal(game.roomId, roomIdBefore, 'roomId unchanged');
+  assert.equal(game.deck.length, 17, 'fresh full deck');
+  assert.equal(game.deck.filter((t) => t === 'liberal').length, 6, 'deck composition: 6 liberal');
+  assert.equal(game.deck.filter((t) => t === 'fascist').length, 11, 'deck composition: 11 fascist');
+  assert.deepEqual(game.discard, [], 'discard cleared');
+  assert.deepEqual(game.presidentCards, [], 'presidentCards cleared');
+  assert.deepEqual(game.chancellorCards, [], 'chancellorCards cleared');
+  for (const field of ['chancellorId', 'presidentCandidateId', 'lastElectedPresidentId', 'lastElectedChancellorId', 'pendingPower', 'specialElectionCallerId', 'presidentVetoVote', 'chancellorVetoVote', 'winner', 'winCondition']) {
+    assert.equal(game[field], null, `${field} reset to null`);
+  }
+  for (const field of ['fascistPolicies', 'liberalPolicies', 'electionTracker', 'presidentIndex']) {
+    assert.equal(game[field], 0, `${field} reset to 0`);
+  }
+  assert.equal(game.vetoUnlocked, false, 'vetoUnlocked reset');
+  assert.equal(game.specialElectionActive, false, 'specialElectionActive reset');
+  assert.deepEqual(game.investigatedPlayerIds, [], 'investigatedPlayerIds cleared');
+
+  // The roster is KEPT (same stable ids/usernames/isBot) and per-player
+  // state is cleared (roles off, everyone alive, votes reset).
+  assert.deepEqual(game.players.map((p) => ({ id: p.id, username: p.username, isBot: p.isBot })), rosterBefore, 'roster preserved');
+  for (const p of game.players) {
+    assert.equal(p.role, null, `${p.id} role cleared`);
+    assert.equal(p.isAlive, true, `${p.id} revived`);
+    assert.equal(p.hasVoted, false, `${p.id} hasVoted cleared`);
+    assert.equal(p.currentVote, null, `${p.id} currentVote cleared`);
+  }
+
+  // The EXISTING start_game flow takes over from 'waiting' unchanged.
+  const start = withSeededRandom(42, () => actions.startGame(game, 'p0'));
+  assert.equal(start.ok, true, `start_game after rematch: ${JSON.stringify(start)}`);
+  assert.equal(game.phase, 'nominating');
+  assert.ok(game.players.every((p) => p.role), 'roles reassigned');
+  assert.ok(Number.isInteger(game.presidentIndex) && game.presidentIndex >= 0 && game.presidentIndex < game.players.length, 'presidentIndex valid');
+});
+
+test('requestRematch: rejected WRONG_PHASE (game byte-identical) when the game has not finished', () => {
+  for (const phase of ['waiting', 'nominating', 'voting', 'legislative_president', 'legislative_chancellor', 'executive_action']) {
+    const game = makeGame({ count: 6, phase });
+    const before = structuredClone(game);
+    const res = actions.requestRematch(game, 'p0');
+    assert.equal(res.ok, false, `phase ${phase}: rematch must be rejected`);
+    assert.equal(res.code, actions.ERR.WRONG_PHASE);
+    assert.match(res.message, /rematch/i);
+    assert.deepEqual(game, before, `phase ${phase}: game left byte-identical on rejection`);
+  }
+});
+
+test('requestRematch: rejected WRONG_PHASE (game byte-identical) when the roster dropped below 5', () => {
+  const game = makeFinishedGame(4); // players may have left since the game ended
+  const before = structuredClone(game);
+  const res = actions.requestRematch(game, 'p0');
+  assert.equal(res.ok, false, 'below-5 rematch must be rejected');
+  assert.equal(res.code, actions.ERR.WRONG_PHASE);
+  assert.match(res.message, /5-10/);
+  assert.deepEqual(game, before, 'game left byte-identical on rejection');
+});
+
+test('requestRematch: an actor outside the game is rejected NOT_IN_GAME (game byte-identical)', () => {
+  const game = makeFinishedGame(6);
+  const before = structuredClone(game);
+  const res = actions.requestRematch(game, 'stranger');
+  assert.equal(res.ok, false);
+  assert.equal(res.code, actions.ERR.NOT_IN_GAME);
+  assert.deepEqual(game, before, 'game left byte-identical on rejection');
+});

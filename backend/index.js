@@ -82,6 +82,24 @@ function normalizeBotDelay(raw) {
   return { min, max };
 }
 
+// Empty-room GC (2026-12-24 ops fix): once the last REAL (non-bot) player's
+// socket disconnects, the room is deleted from the store after this grace
+// period elapses without a reconnect. 45s is the mid-point of the security
+// review's sanctioned 30-60s window: long enough to survive a network blip,
+// a phone app-switch, or a page reload (the rebind-by-username reconnect
+// cancels the pending deletion), short enough to bound memory on the live
+// LOCAL_MODE deployment — without this, the in-memory Map grows without bound
+// for the process lifetime. Injectable via options.emptyRoomGraceMs (tests
+// use a near-zero value — same pattern as botDelay above).
+const EMPTY_ROOM_GRACE_MS_DEFAULT = 45000;
+
+function normalizeEmptyRoomGraceMs(raw) {
+  if (raw === undefined || raw === null) return EMPTY_ROOM_GRACE_MS_DEFAULT;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return EMPTY_ROOM_GRACE_MS_DEFAULT;
+  return n;
+}
+
 // HARD REQUIREMENT (STS.md): every client goes through serializeGameStateFor —
 // never emit the raw Mongoose document / full state to a room broadcast.
 async function broadcastGameState(io, game) {
@@ -93,8 +111,14 @@ async function broadcastGameState(io, game) {
 }
 
 // Game over = full role reveal (SRS/STS): everyone sees every role now.
-async function emitGameOver(io, game) {
-  const payload = {
+// The payload is built by ONE function used by BOTH the broadcast at game
+// end AND the per-socket catch-up re-send in join_room: a player who
+// reloads/rejoins a FINISHED room only gets game_update (phase='finished'),
+// so without the re-send the client's game_over state is null and the
+// GameOver screen dead-ends on "waiting for the final role reveal…" with
+// no table and no Rematch button (live QA incident, 2026-12-24).
+function gameOverPayload(game) {
+  return {
     winner: game.winner,
     winCondition: game.winCondition,
     roles: game.players.reduce((acc, p) => {
@@ -103,7 +127,10 @@ async function emitGameOver(io, game) {
     }, {}),
     players: game.players.map((p) => ({ id: p.id, username: p.username, isAlive: p.isAlive })),
   };
-  io.to(game.roomId).emit('game_over', payload);
+}
+
+async function emitGameOver(io, game) {
+  io.to(game.roomId).emit('game_over', gameOverPayload(game));
 }
 
 // ============================================================================
@@ -118,6 +145,7 @@ function attachSocketHandlers(io, store, options = {}) {
   // turns dispatch through the SAME functions real socket events call).
   const actions = {
     start_game: gameActions.startGame,
+    request_rematch: gameActions.requestRematch,
     nominate_chancellor: gameActions.nominateChancellor,
     cast_vote: gameActions.castVote,
     president_discard: gameActions.presidentDiscard,
@@ -140,9 +168,97 @@ function attachSocketHandlers(io, store, options = {}) {
   const pendingBotActions = new Map(); // roomId -> { timer, flight, rejects }
   const BOT_MAX_REJECTS = 3; // bounded-retry insurance; a plan picked from committed state should never be rejected
 
+  // --- Empty-room GC (2026-12-24 ops fix) ------------------------------------
+  // State: roomId -> { timer }. A deletion timer is scheduled when the last
+  // REAL player's socket disconnects and CANCELLED by any successful
+  // join_room into that room (reconnect within the grace window restores the
+  // game intact — the rebind-by-username path, ruling A5). Bots never count:
+  // they hold no acting socket of their own (Add Bot re-binds the human
+  // socket back to the human player — see Lobby.jsx), so "no live socket for
+  // any non-bot player" == "the room is empty".
+
+  const pendingRoomDeletions = new Map();
+  const emptyRoomGraceMs = normalizeEmptyRoomGraceMs(options.emptyRoomGraceMs);
+
+  // How many REAL (non-bot) players of this room currently have a live
+  // socket. Real socket.io leaves rooms BEFORE firing 'disconnect', so the
+  // departing socket is already absent from fetchSockets() when the check
+  // runs (the fake harness in tests mirrors that).
+  async function realPlayersConnected(roomId) {
+    const sockets = await io.in(roomId).fetchSockets();
+    const liveIds = new Set();
+    for (const s of sockets) {
+      const pid = s.data && s.data.playerId;
+      if (pid) liveIds.add(pid);
+    }
+    const game = await store.findGame(roomId);
+    if (!game) return { game: null, realLive: 0 };
+    return { game, realLive: game.players.filter((p) => !p.isBot && liveIds.has(p.id)).length };
+  }
+
+  function scheduleRoomDeletion(roomId) {
+    if (pendingRoomDeletions.has(roomId)) return; // already scheduled (idempotent)
+    const entry = { timer: null };
+    pendingRoomDeletions.set(roomId, entry);
+    entry.timer = setTimeout(() => {
+      pendingRoomDeletions.delete(roomId);
+      entry.timer = null;
+      // Drop any pending bot timer FIRST so no bot action fires against a
+      // room that is about to cease to exist. An already-IN-FLIGHT bot action
+      // cannot resurrect the room either: the delete below runs under the
+      // room lock, serializing after the in-flight dispatch's save; and any
+      // dispatch that lands after the delete finds no game and no-ops via
+      // the existing NOT_IN_GAME path in dispatchAction.
+      const botEntry = pendingBotActions.get(roomId);
+      if (botEntry && botEntry.timer) clearTimeout(botEntry.timer);
+      pendingBotActions.delete(roomId);
+      withRoomLock(roomId, async () => {
+        // RE-VERIFY under the lock: a reconnect may have landed between the
+        // timer firing and this task acquiring the lock (a join_room cancels
+        // the TIMER, but a timer that already fired cannot be un-fired — this
+        // check is what makes the grace window airtight at the expiry edge).
+        const { game, realLive } = await realPlayersConnected(roomId);
+        if (!game) return; // already gone: nothing to delete
+        if (realLive > 0) return; // someone is back: keep the room
+        await store.deleteGame(roomId);
+        log.log(`[game-engine] room ${roomId} deleted (no real players connected for ${emptyRoomGraceMs}ms)`);
+      }).catch((err) => {
+        log.error(`[game-engine] room deletion failed for ${roomId}:`, err);
+      });
+    }, emptyRoomGraceMs);
+    if (typeof entry.timer.unref === 'function') entry.timer.unref(); // never hold the process open
+  }
+
+  function cancelRoomDeletion(roomId) {
+    const entry = pendingRoomDeletions.get(roomId);
+    if (!entry) return;
+    if (entry.timer) clearTimeout(entry.timer);
+    pendingRoomDeletions.delete(roomId);
+  }
+
+  // Disconnect-time check: schedule deletion iff ZERO real players remain
+  // connected. Runs under the room lock so it serializes against concurrent
+  // join_room calls (which cancel pending deletions) — both interleavings are
+  // safe: check-schedules-then-join -> the join cancels the timer;
+  // join-then-check -> fetchSockets sees the live socket, no schedule.
+  async function scheduleEmptyRoomDeletionIfAny(roomId) {
+    await withRoomLock(roomId, async () => {
+      const { game, realLive } = await realPlayersConnected(roomId);
+      if (!game) {
+        cancelRoomDeletion(roomId); // room already gone: nothing to schedule
+        return;
+      }
+      if (realLive === 0) scheduleRoomDeletion(roomId);
+    });
+  }
+
   function scheduleBotIfAny(roomId, game, rejectsSoFar) {
     if (!game) return;
     if (pendingBotActions.has(roomId)) return; // a timer or flight already covers this room
+    // Empty-room GC: a room in its deletion grace window is doomed — don't
+    // start new bot turns against it (defensive; the delete's own timer
+    // clearing + dispatchAction's NOT_IN_GAME no-op cover the races).
+    if (pendingRoomDeletions.has(roomId)) return;
     let plan;
     try {
       plan = botController.planBotAction(game);
@@ -389,9 +505,25 @@ function attachSocketHandlers(io, store, options = {}) {
           socket.data.playerId = player.id;
           socket.data.username = player.username;
           socket.join(room);
+          // Empty-room GC: a successful (re)join CANCELS any pending deletion
+          // — reconnecting within the grace window restores the game intact
+          // (the whole point of the grace period). Under the room lock, so it
+          // serializes against the disconnect-time check.
+          cancelRoomDeletion(room);
           await store.saveGame(game);
           done({ ok: true, playerId: player.id, username: player.username });
           await broadcastGameState(io, game);
+          // Finished-room catch-up (2026-12-24 QA-incident fix): re-send the
+          // game_over reveal to the (re)joined socket. Only existing players
+          // can reach here for a finished game (new joins are rejected with
+          // GAME_IN_PROGRESS above), and other room members already have the
+          // reveal, so this is per-socket, not a broadcast. Without it a
+          // player reloading into a finished room is stuck on GameOver's
+          // placeholder ("waiting for the final role reveal…") with no
+          // results table and no Rematch button.
+          if (game.phase === 'finished') {
+            socket.emit('game_over', gameOverPayload(game));
+          }
         } catch (err) {
           log.error('[game-engine] join_room failed:', err);
           const res = { ok: false, code: gameActions.ERR.INTERNAL, message: 'internal error' };
@@ -417,7 +549,19 @@ function attachSocketHandlers(io, store, options = {}) {
       // their phase's action exactly as the spec's silence on timeouts implies
       // (ruling A2 for the veto window); replacement/timeout logic is out of
       // scope per SRS.md.
+      //
+      // Empty-room GC (2026-12-24 ops fix): the disconnect ALSO schedules room
+      // deletion once the last REAL player's socket is gone (grace period
+      // above; a reconnect within the window cancels it). Fire-and-forget:
+      // the check is fully guarded (room lock + catch) and must never block
+      // or throw into the socket layer. Sockets that never joined have no
+      // roomId — nothing to GC for them.
       log.log('User disconnected:', socket.id);
+      const roomId = socket.data && socket.data.roomId;
+      if (!roomId) return;
+      scheduleEmptyRoomDeletionIfAny(roomId).catch((err) => {
+        log.error(`[game-engine] empty-room check failed for ${roomId}:`, err);
+      });
     });
   });
 }
@@ -486,6 +630,9 @@ function createStoreWithFallback(options = {}) {
     },
     createGame(roomId) {
       return backing.createGame(roomId);
+    },
+    deleteGame(roomId) {
+      return backing.deleteGame(roomId);
     },
   };
 

@@ -1264,3 +1264,206 @@ owed). Branch agent/game-engine-001, oldest -> newest.
   (modified), ARCHITECTURE.md.bak-llamacpp, opencode.json; plus 3 QA
   screenshots that appeared at repo root during QA (01_board_2fascist.png,
   02_board_2fascist_view.png, final_gameover.png — untracked, left alone).
+
+---
+
+## 2026-12-24 — game-engine-001 (ops: empty-room GC + request_rematch)
+
+- **Model:** llamacpp/qwen4-64k-fastlane (fast lane)
+- **Task:** Two user-dispatched items on the live LOCAL_MODE deployment:
+  (1) delete rooms from the store a short grace period after the LAST real
+  (non-bot) player disconnects, with reconnect cancellation; (2) a
+  `request_rematch` socket event + GameOver Rematch button resetting a
+  finished game to a fresh 'waiting' state keeping the same players.
+- Commits (branch `agent/game-engine-001`, atomic per item):
+  - `b13247e` feat(backend): empty-room GC — delete rooms once the last
+    REAL player disconnects.
+  - `1dc914b` feat: request_rematch — reset a finished game to 'waiting'
+    with the same players.
+  - (this docs commit) docs: AGENT_PERFORMANCE entry.
+
+### Item 1 — empty-room GC (memory/ops fix)
+- **Grace period: 45 000 ms** (`EMPTY_ROOM_GRACE_MS_DEFAULT`) — reasoning:
+  mid-point of the security review's sanctioned 30–60 s window; long enough
+  to survive a network blip, a phone app-switch, or a page reload (the
+  rebind-by-username reconnect cancels the deletion), short enough to bound
+  memory on the live deployment. Note socket.io itself only fires
+  `disconnect` after ~45 s of unreachability (25 s ping interval + 20 s
+  timeout), so end-to-end blip tolerance stays generous. Injectable via
+  `options.emptyRoomGraceMs` (tests inject 30 ms — same pattern as the
+  existing `botDelay` injection); timer `unref()`'d so it never holds the
+  process open.
+- Mechanism: `deleteGame(roomId)` added to BOTH store adapters (mongoose
+  `Game.deleteOne({roomId})`; memory `games.delete`) AND to the
+  `createStoreWithFallback` delegation proxy — the proxy explicitly lists
+  store methods, so missing it there would have silently broken deletion on
+  the Mongo-fallback path (caught during preflight by reading the proxy).
+- Disconnect handler schedules deletion iff ZERO real (non-bot) players have
+  a live socket in the room (`io.in(roomId).fetchSockets()` cross-referenced
+  with `socket.data.playerId`). Bots never count: they hold no acting socket
+  (Add Bot re-binds the human socket back — Lobby.jsx). Never fires for
+  sockets that never joined (no `data.roomId` → short-circuit), and never
+  for rooms that only ever had zero players.
+- Race closure (all three orderings safe):
+  - disconnect-check AND deletion both run under `withRoomLock`, and the
+    deletion RE-VERIFIES emptiness under the lock — a reconnect landing
+    exactly at timer expiry cannot be wiped (a join cancels the TIMER, but
+    an already-fired timer cannot be un-fired; the re-check is what makes
+    the window airtight).
+  - join_room's success path cancels the pending deletion under the same
+    room lock, so check-schedules-then-join and join-then-check both end
+    correct.
+  - Lock-serialized delete also prevents an in-flight action's `saveGame`
+    from resurrecting a deleted room; a dispatch landing AFTER the delete
+    no-ops via the existing NOT_IN_GAME path.
+- Bot-timer defense: the deletion clears the room's pending bot slot FIRST;
+  `scheduleBotIfAny` skips rooms in their grace window (defensive, logged
+  nowhere — silent skip).
+- Tests: `backend/test/roomLifecycle.test.js` (new, 6 GC tests) through the
+  REAL dispatch layer (fake io mirroring socketDispatch.test.js, including
+  `fetchSockets`; `disconnectSocket` removes the socket from rooms BEFORE
+  firing 'disconnect', matching real socket.io semantics the production
+  check relies on). Timer determinism per the suite's established pattern
+  (near-zero injectable grace + real-time sleeps with 5× margins — no fake
+  timers): deletion after grace; reconnect-within-grace cancels + rebinds
+  the SAME stable player id; no deletion while a second real player stays
+  connected, then deletes on their exit; bots don't keep a room alive;
+  never-joined socket is a no-op; an all-bot mid-play game (bot chain
+  actively running) deletes cleanly with every socket gone, with
+  uncaught-exception/unhandled-rejection collectors proving no-panic.
+
+### Item 2 — request_rematch
+- `gameActions.requestRematch(game, actorPlayerId)`: validate-before-mutate
+  on every path — membership (NOT_IN_GAME), `phase === 'finished'`
+  (WRONG_PHASE), roster 5–10 (WRONG_PHASE + clear message; players may have
+  left since the game ended, and start_game would reject that roster
+  anyway). The reset sweeps EVERY field from `logic.newGameFields` — the
+  same single source of truth `createGame` uses — so no counter/tracker/
+  power/term-limit/winner field can be forgotten; then installs a freshly
+  shuffled `createDeck()` (discard cleared by the sweep) and clears
+  per-player `role`/`isAlive`/`hasVoted`/`currentVote`. The players array
+  (stable ids/usernames/isBot) and roomId are KEPT; the existing
+  `start_game` flow takes over from 'waiting' with zero new logic.
+- Wiring: `request_rematch` in index.js's actions map (runAction
+  auto-wires ack/private-error handling). Bot-scheduler safe:
+  `planBotAction` returns null in 'waiting'/'finished' phases, verified by
+  reading botController.js before wiring.
+- Frontend: GameOver.jsx Rematch button (busy-guarded; emits
+  `request_rematch`; success re-renders the Lobby via the phase='waiting'
+  broadcast; rejections surface through the existing private game_error
+  banner — same convention as Lobby's start/addBot). Stale "finished games
+  cannot be restarted" footer replaced. App.jsx: NO change needed — its
+  `switch (state.phase)` routes waiting → Lobby on the broadcast (checked,
+  as the dispatch allowed a small adjustment only if needed).
+- Tests: gameActions.test.js +4 (dirty-finished-game builder proves the
+  reset sweeps every tracked field; roster kept + per-player cleared;
+  subsequent start_game works with seeded RNG; byte-identical rejection for
+  all six non-finished phases, below-5 rosters, and strangers) +
+  roomLifecycle.test.js +2 (socket-layer round-trip finished → rematch ack
+  ok → waiting → start_game → nominating with mid-game byte-identical
+  rejection; below-5 socket-layer rejection).
+
+### Verification + baselines
+- `node --test backend/test/*.test.js` → 107/107 pass exit 0 (95 baseline +
+  6 GC + 4 rematch unit + 2 rematch socket).
+- `node --test web/test/*.test.js` → 61/61 pass exit 0 (baseline held).
+- Web `npm run build` exit 0 (308 ms); `npm run lint` (oxlint) exit 0.
+- No new dependencies. Working tree clean after the three commits.
+
+### Known limitations / not verified
+- GC timing in production runs on the real 45 s default; tests exercise the
+  injectable 30 ms path (the production value itself is a constant, not
+  separately tested).
+- A room whose players ALL leave but whose game was never started still gets
+  GC'd on the first disconnect-with-zero-real-players check (correct: an
+  empty waiting room is garbage).
+- The Rematch button's visual placement/style was not browser-QA'd
+  (text-only session) — it follows the existing plain-`<button>` convention
+  (global styling), same as Lobby's Start.
+
+## 2026-12-24 (bug-fix dispatch): live-QA rematch incident — root causes + fixes
+
+### Incident (live browser QA, 5 players: QATester + Bot1..4, Bot4 executed
+mid-game, game ended 5 Liberal policies)
+1. Rematch click -> "Starting rematch..." reverted after ~5 s with NO error.
+2. Reload/rejoin -> "Game over — waiting for the final role reveal..."
+   placeholder: no results table, no Rematch button.
+3. Stored roster showed only 4 players — Bot4 missing.
+4. Four console errors on the reconnect (none before).
+
+### Root causes (investigated, not guessed)
+- Symptom 1 (silent revert): GameOver.jsx ignored the emit ack result, and
+  useGame's ack-timeout path (NO_ACK, 10 s) surfaces nothing by itself —
+  only the NOT_CONNECTED path self-surfaces inside emit. Any failure mode
+  (missing handler on the server, timeout, rule rejection racing the
+  listener) reverted the button silently. QA's "~5 s" does not exactly match
+  the 10 s NO_ACK timer (approximate timing or transport-level loss); with
+  no request_rematch handler registered (version-skewed deployment — see
+  symptom 3), the ack simply never arrives and the client eventually times
+  out. Fixed: GameOver inspects the ack and calls showError on ok:false
+  (banner renders "CODE (request_rematch): message" via App.jsx).
+- Symptom 2 (dead-end placeholder): game_over is emitted ONLY after an
+  action settles; join_room never re-sent the reveal, so any client that
+  (re)joins a finished room has gameOver===null and GameOver's placeholder
+  branch early-returns before the Rematch button. Structural, reproducible
+  through the real dispatch layer (the new repro test's red pin). Fixed two
+  ways: (a) backend — join_room re-emits the game_over reveal per-socket
+  for finished rooms (gameOverPayload extracted so the broadcast and the
+  catch-up share ONE builder); (b) frontend — the placeholder branch now
+  renders the shared rematchControls, so the finished screen can never
+  dead-end even if a reveal is missed.
+- Symptom 3 (4-player roster): NOT reproducible from any committed backend
+  code. Exhaustive history check: zero occurrences of players.filter ever
+  touched gameActions.js (gameLogic.js's is the read-only livingPlayers
+  helper since 12a66ca; index.js's is the read-only GC liveness check in
+  b13247e); no players.splice anywhere in history; the only players
+  reassignment ever committed is the rematch's fresh.players =
+  game.players; join_room's write path is push-only; both store adapters
+  are faithful clones. Conclusion: a deployment-side artifact — the
+  deployed process/document diverged from this branch's committed history
+  (consistent with symptom 1's missing handler: frontend newer than
+  backend). The new end-to-end test now PINS the 5-player invariant through
+  the exact QA scenario, so any recurrence against committed code fails CI.
+  Recommend redeploying both tiers from one commit and re-QA.
+- Test-flake found and fixed during this work: the QA repro test initially
+  raced the production bot scheduler — scheduleBotIfAny fires after EVERY
+  successful action (index.js) and the harness's 0-1 ms botDelay let a bot
+  nominate during send()'s flush window (~1-in-8 runs: phase already
+  'voting' at the post-execution assertion). attach() now takes a botDelay
+  parameter; the QA test pins it to 10 s (timers are unref'd — never fires
+  inside the test, never holds the process open). The GC bot-race tests
+  keep the near-zero default on purpose.
+
+### Changes
+- backend/index.js: gameOverPayload(game) extracted from emitGameOver;
+  join_room re-sends it per-socket when phase==='finished' (only existing
+  players can reach that branch — new joins are rejected GAME_IN_PROGRESS).
+- web/src/components/GameOver.jsx: explicit failed-ack surfacing via
+  showError; rematchControls (button + hint) shared by BOTH the placeholder
+  and full-reveal branches.
+- backend/test/roomLifecycle.test.js: joinSeat helper; attach() graceMs +
+  botDelay parameters; NEW end-to-end QA-repro test (execution -> stacked-
+  draw legislative session -> 5-Liberal victory -> disconnect-all -> rejoin
+  as QATester (same stable playerId + re-sent 5-player reveal) -> rematch
+  -> clean 'waiting' with ALL 5 players incl. revived Bot4 (role cleared,
+  isAlive/hasVoted/currentVote reset, fresh 17-tile deck, every tracked
+  field swept) -> start_game works; tile-count invariant 17 asserted at
+  three checkpoints; no internal errors through the whole flow).
+
+### Verification
+- Repro test RED before the backend fix ("reconnected socket receives the
+  game_over reveal" — actual undefined), GREEN after.
+- node --test backend/test/*.test.js -> 108/108 pass exit 0 (x2 runs).
+- roomLifecycle.test.js alone 12/12 consecutive passes exit 0 (flake fixed;
+  pre-fix flake rate observed ~1-in-8).
+- node --test web/test/*.test.js -> 61/61 pass exit 0; web build exit 0
+  (281 ms); oxlint exit 0. No new dependencies.
+
+### Known limitations / not verified
+- The deployed-version-skew explanation for symptom 3 is the only
+  consistent hypothesis, but the deployment artifact itself is not
+  inspectable from the repo — flagged for the planner (redeploy + re-QA).
+- QA's "~5 s" revert timing vs the 10 s NO_ACK constant: not resolvable
+  from the repo; both failure paths are now surfaced explicitly regardless.
+- No browser QA in this text-only session; the placeholder-branch button
+  placement follows the existing panel conventions.

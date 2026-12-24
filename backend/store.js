@@ -4,10 +4,15 @@
 // store.js — persistence adapters.
 //
 // The socket layer talks ONLY to this interface ({ findGame, saveGame,
-// createGame }), so the full game flow can be exercised with an in-memory
-// store in tests (no MongoDB required — see backend/test/) while production
-// runs on Mongoose. Actions in gameActions.js mutate a plain game object and
-// never touch the store directly.
+// createGame, deleteGame }), so the full game flow can be exercised with an
+// in-memory store in tests (no MongoDB required — see backend/test/) while
+// production runs on Mongoose. Actions in gameActions.js mutate a plain game
+// object and never touch the store directly.
+//
+// deleteGame (2026-12-24 ops fix): rooms are garbage-collected once the last
+// REAL player's socket is gone (grace-period timer in index.js) — without it
+// the in-memory Map (the LIVE deployment's store, LOCAL_MODE) grows without
+// bound for the process lifetime.
 // ============================================================================
 
 const Game = require('./models/Game');
@@ -27,6 +32,9 @@ function createMongooseStore() {
     async createGame(roomId) {
       const fields = Object.assign(logic.newGameFields(roomId), { deck: logic.createDeck() });
       return new Game(fields);
+    },
+    async deleteGame(roomId) {
+      await Game.deleteOne({ roomId });
     },
   };
 }
@@ -49,6 +57,9 @@ function createMemoryStore() {
       const g = Object.assign(logic.newGameFields(roomId), { deck: logic.createDeck() });
       games.set(roomId, clone(g));
       return clone(g);
+    },
+    async deleteGame(roomId) {
+      games.delete(roomId);
     },
     // Test-only introspection (not part of the store interface).
     _games: games,

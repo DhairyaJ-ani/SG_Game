@@ -91,6 +91,40 @@ function startGame(game, actorPlayerId) {
 }
 
 // ============================================================================
+// Rematch (2026-12-24 user-requested): replay with the SAME players
+// ============================================================================
+
+// request_rematch: reset a FINISHED game back to a fresh 'waiting' state so
+// the same group can replay without re-joining. The reset sweeps EVERY field
+// from logic.newGameFields — the same single source of truth createGame uses —
+// so no counter/tracker/power/term-limit/winner field can be forgotten, then
+// replaces the deck with a freshly shuffled one and clears per-player state
+// (role/isAlive/hasVoted/currentVote). The players array itself is KEPT
+// (same stable ids, usernames, isBot flags) and roomId is unchanged, so the
+// existing start_game flow takes over from 'waiting' without any new logic.
+// Validate-before-mutate: on every rejection path the game is untouched.
+function requestRematch(game, actorPlayerId) {
+  if (!logic.findPlayer(game, actorPlayerId)) return fail(ERR.NOT_IN_GAME, 'you are not in this game');
+  if (game.phase !== 'finished') {
+    return fail(ERR.WRONG_PHASE, `rematch is only allowed after the game finishes (phase=${game.phase})`);
+  }
+  // Player count is re-validated at rematch time (players may have left since
+  // the game ended): below 5 (or above 10 — unreachable via join_room's cap,
+  // checked defensively) the reset would hand start_game a roster it must
+  // reject anyway, so fail clearly HERE instead of silently proceeding.
+  if (game.players.length < 5 || game.players.length > 10) {
+    return fail(ERR.WRONG_PHASE, `need 5-10 players for a rematch (have ${game.players.length})`);
+  }
+
+  const fresh = logic.newGameFields(game.roomId);
+  fresh.players = game.players; // KEEP the roster: same ids/usernames/isBot flags
+  fresh.deck = logic.createDeck(); // freshly shuffled 17-tile deck; discard cleared
+  Object.assign(game, fresh);
+  game.players.forEach((p) => { p.role = null; p.isAlive = true; p.hasVoted = false; p.currentVote = null; });
+  return ok();
+}
+
+// ============================================================================
 // Election: nomination
 // ============================================================================
 
@@ -614,6 +648,7 @@ function drawPolicies(game, actorPlayerId) {
 module.exports = {
   ERR,
   startGame,
+  requestRematch,
   nominateChancellor,
   castVote,
   presidentDiscard,
