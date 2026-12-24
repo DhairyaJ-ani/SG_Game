@@ -11,9 +11,19 @@ import {
   livingPlayers,
   isEligibleForChancellor,
   ineligibilityReason,
+  roleTag,
   POWER_LABELS,
   POWER_HINTS,
 } from '../rules';
+
+// Renders a revealed-role badge (server decides visibility — see rules.roleTag;
+// null when the player entry carries no `role` field, i.e. not revealed to me).
+// Shared with Lobby.jsx (the only other player-list renderer).
+export function RoleTag({ player }) {
+  const tag = roleTag(player);
+  if (!tag) return null;
+  return <span className={`role-tag ${tag.className}`}>{tag.text}</span>;
+}
 
 // ---------------------------------------------------------------- nomination
 
@@ -73,7 +83,7 @@ export function NominatingPanel({ game, isPresident }) {
               onClick={() => nominate(p.id)}
             >
               {p.username}
-              {p.id === meId ? ' (you)' : ''}
+              {p.id === meId ? ' (you)' : ''} <RoleTag player={p} />
               {!eligible && reason ? ` — ${reason}` : ''}
             </button>
           );
@@ -128,7 +138,8 @@ export function VotingPanel({ game, me }) {
         {livingPlayers(state).map((p) => (
           <li key={p.id}>
             {p.username}
-            {p.id === meId ? ' (you)' : ''} — {p.hasVoted ? 'voted' : 'yet to vote'}
+            {p.id === meId ? ' (you)' : ''} <RoleTag player={p} /> —{' '}
+            {p.hasVoted ? 'voted' : 'yet to vote'}
             {p.currentVote ? `: ${String(p.currentVote).toUpperCase()}` : ''}
           </li>
         ))}
@@ -364,7 +375,7 @@ export function ExecutiveActionPanel({ game, isPresident }) {
         {targets.map((p) => (
           <button key={p.id} disabled={pending} onClick={() => runPower(event, { targetId: p.id })}>
             {p.username}
-            {p.id === meId ? ' (you)' : ''}
+            {p.id === meId ? ' (you)' : ''} <RoleTag player={p} />
           </button>
         ))}
       </div>

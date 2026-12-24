@@ -16,6 +16,7 @@
 // game_update between clicks re-renders the list anyway.
 import { useState } from 'react';
 import { nextBotName } from '../botName';
+import { RoleTag } from './PhasePanels';
 
 export default function Lobby({ game }) {
   const { state, meId, identity, emit, showError } = game;
@@ -74,7 +75,7 @@ export default function Lobby({ game }) {
           <li key={p.id}>
             {p.username}
             {p.id === meId ? ' (you)' : ''}
-            {p.isBot ? ' 🤖' : ''}
+            {p.isBot ? ' 🤖' : ''} <RoleTag player={p} />
           </li>
         ))}
       </ul>

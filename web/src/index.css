@@ -382,6 +382,16 @@ button:disabled {
 .role-liberal { color: var(--liberal); }
 .role-fascist { color: #e07a6d; }
 
+/* revealed-role badge next to a player's name during active play
+   (PhasePanels/Lobby RoleTag; visibility decided server-side, see
+   rules.roleTag — the badge only renders when the entry has `role`) */
+.role-tag {
+  font-size: 0.85em;
+  font-weight: 600;
+  margin-left: 0.35em;
+  white-space: nowrap;
+}
+
 .reveal-table {
   border-collapse: collapse;
   width: 100%;

@@ -41,6 +41,26 @@ export function ineligibilityReason(state, playerId) {
   return '';
 }
 
+// roleTag(player) — display descriptor for a player's role IF (and only if)
+// the server revealed it to us. serializeGameStateFor includes `role` on a
+// player entry ONLY for the recipient themself and for players the rules make
+// visible to them (fascist teammates + Hitler at all counts; the other
+// fascist for Hitler in 5-6p games) — the key is OMITTED (never sent as null)
+// otherwise, so `!player.role` means "not revealed to me". WHO sees what is
+// 100% server-side (gameLogic.roleKnownToRecipient); this only renders
+// whatever is present, defensively. Hitler is styled with the fascist class
+// (same mapping GameOver.jsx uses). Returns null when nothing should render.
+const ROLE_TAG_STYLES = {
+  hitler: { text: '(hitler)', className: 'role-fascist' },
+  fascist: { text: '(fascist)', className: 'role-fascist' },
+  liberal: { text: '(liberal)', className: 'role-liberal' },
+};
+
+export function roleTag(player) {
+  if (!player || !player.role) return null;
+  return ROLE_TAG_STYLES[player.role] || null; // unknown role value: render nothing
+}
+
 export const PHASE_LABELS = {
   waiting: 'Waiting for players',
   nominating: 'Election — Nomination',
