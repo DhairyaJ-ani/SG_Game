@@ -507,3 +507,41 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   warnings.
 - **Deviations:** none. The 0efce70 browser-QA caveat is unchanged — this
   fix is pure math with no visual effect on valid payloads.
+
+---
+
+## 2026-12-24 — Chancellor-discard index fix (browser-QA-confirmed bug) + zero-dep tripwire test
+
+- **Model:** llamacpp/qwen4-64k-fastlane (confirmed-bug dispatch; planner
+  supplied the root cause and required fix — implemented exactly as ruled).
+- **Bug:** `LegislativeChancellorPanel` sent the CLICKED tile's index as
+  `chancellor_discard.cardIndex`, but the backend interprets that field as
+  "the tile to DISCARD" (gameActions.chancellorDiscard: splice(idx) ->
+  discard pile, remaining cards[0] -> ENACTED). The UI semantics are "click
+  the tile you want ENACTED" — so the choice was exactly INVERTED. Confirmed
+  live in browser QA: clicking "Fascist" enacted "Liberal".
+- **Fix (web/src/components/PhasePanels.jsx):** `enact` now converts the
+  clicked index to its complement before emitting: `const cardIndex =
+  1 - clickedIndex` (exactly 2 tiles, guarded by the `cards.length === 2`
+  render condition), with a prominent do-not-rebreak comment explaining the
+  inversion. UI wording/semantics unchanged ("click the tile you want
+  enacted"). `LegislativePresidentPanel.discard` verified UNAFFECTED and
+  unchanged: its UI already says "pick ONE tile to discard" and it forwards
+  the clicked index directly, matching backend semantics.
+- **Regression guard:** no component-testing infra exists (no jsdom/RTL, no
+  JSX-capable node loader) and PhasePanels.jsx isn't importable by plain
+  `node --test`; new deps were NOT added (flagged instead). Added
+  web/test/enactIndexMapping.test.js — a zero-dependency SOURCE-CONTRACT
+  tripwire (identifier-agnostic regexes) asserting: (1) the chancellor path
+  complements the clicked index (`1 - X`, in `enact` or at the onClick site)
+  before emitting, and (2) the president path forwards the clicked index
+  with no complement anywhere. Honest limitation documented in the file:
+  tripwire, not a behavioral test.
+- **Verification (all real):** mutation-checked the tripwire against the
+  committed buggy source via `git show HEAD:...` + the test's own regexes →
+  tripwire FAILS on the bug (detected), passes on the fix; president path
+  confirmed complement-free. `node --test test/*.test.js` → 29/29 pass
+  (27 prior + 2 new), exit 0; `npm run build` exit 0; `npm run lint` exit 0
+  zero warnings.
+- **Deviations:** none. Browser QA of the FULL 3D scene (camera framing,
+  tints, labels) still outstanding — separate task queued this session.

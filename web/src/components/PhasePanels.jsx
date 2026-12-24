@@ -210,9 +210,21 @@ export function LegislativeChancellorPanel({ game, isPresident, isChancellor }) 
   // chancellorCards is present ONLY for the elected Chancellor (2 tiles).
   const cards = state.chancellorCards;
 
-  const enact = async (cardIndex) => {
+  // FIX (browser-QA-confirmed bug, 2026-12-24): the backend's
+  // `chancellor_discard` interprets `cardIndex` as the tile to DISCARD — the
+  // OTHER of the 2 tiles is what gets enacted (gameActions.chancellorDiscard:
+  // splice(idx) -> discard pile, remaining cards[0] -> enacted). This UI's
+  // semantics are "click the tile you want ENACTED" (see the button-row
+  // label), so the index sent to the server MUST be the complement of the
+  // clicked index. With exactly 2 tiles (guaranteed by the render guard
+  // `cards.length === 2` above the buttons), complement = 1 - i. Sending the
+  // clicked index directly inverted the choice — clicking "Fascist" enacted
+  // "Liberal". Do not "simplify" this back; regression tripwire:
+  // web/test/enactIndexMapping.test.js.
+  const enact = async (clickedIndex) => {
     if (pending) return;
     setPending(true);
+    const cardIndex = 1 - clickedIndex; // server's cardIndex = DISCARD index
     await game.emit('chancellor_discard', { cardIndex });
     setPending(false);
   };
