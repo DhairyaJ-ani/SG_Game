@@ -59,3 +59,34 @@ export const PHASE_CAMERA = Object.freeze({
 export function presetForPhase(phase) {
   return CAMERA_PRESETS[PHASE_CAMERA[phase] || 'overview'] || CAMERA_PRESETS.overview;
 }
+
+// ---- orbit limits: the "printed side" cone (2026-12-24 text-legibility fix) --
+// Board/tracker labels are text3d solids printed FLAT on the boards (glyph up
+// = north, readable from the south) — one-sided, exactly like a real printed
+// board game. verification-001 QA found they read "backwards" once the user
+// orbits behind a board. Structural proof (scratch probe, numbers in
+// AGENT_PERFORMANCE.md): every label mesh is a CLOSED 2-MANIFOLD (all edges
+// shared by exactly 2 tris), so backfaces are always depth-hidden — the
+// mirrored look from behind is the back-cap's GEOMETRIC projection, and no
+// material flag (three.js DoubleSide / sculta mat double_sided) can change
+// what is seen from there. Only label orientation or viewing geometry can fix
+// it. Rotating/billboarding the baked label NODE around the board center would
+// tear alignment (title at script y=+0.070 lands at -0.070; the slot row at
+// y=-0.056 lands on the recesses at y=+0.010±0.048), and per-glyph splitting
+// means regenerating 4 board GLBs to swap the approved embossed look for
+// tilted plaques. So the CAMERA is coned to the printed side instead:
+//   - azimuth +/-60deg: "behind the board" (+/-180deg) and beyond-sideways
+//     viewpoints are unreachable; in-plane text rotation stays far below the
+//     90deg upside-down threshold at every reachable distance (sample-verified
+//     to <90deg — worst case is mild foreshortening, never mirrored);
+//   - maxPolarAngle 75deg: the camera stays above the table plane at normal
+//     dolly distances, so glyph top faces (the readable faces) always face it.
+// All three presets sit at azimuth 0, polar 35.7-45deg — inside the cone, so
+// phase glides (setLookAt) and every authored framing are unaffected; camera-
+// presets.test.js pins both facts. three.js spherical convention: azimuth 0
+// = +z (south, the readable side), polar 0 = straight up.
+export const ORBIT_LIMITS = Object.freeze({
+  minAzimuthAngle: -Math.PI / 3,
+  maxAzimuthAngle: Math.PI / 3,
+  maxPolarAngle: (75 * Math.PI) / 180,
+});

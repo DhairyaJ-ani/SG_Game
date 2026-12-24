@@ -13,7 +13,7 @@
 // aesthetics still need a real browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CAMERA_PRESETS, PHASE_CAMERA, presetForPhase } from '../src/three/cameraPresets.js';
+import { CAMERA_PRESETS, ORBIT_LIMITS, PHASE_CAMERA, presetForPhase } from '../src/three/cameraPresets.js';
 import {
   TABLE, BOARD_PLACEMENT, BOARD_SIZES, PRIVATE_CARD_Z, seatLayout,
 } from '../src/three/layout.js';
@@ -238,4 +238,103 @@ test('zoom presets frame their phase content (cards / table+boards)', () => {
   // preset clipped them at -44.9%)
   assert.ok(mExe(16 / 9) >= 0.15, `executive 16:9 margin ${(mExe(16 / 9) * 100).toFixed(1)}% < 15%`);
   assert.ok(mExe(1) >= 0.08, `executive 1:1 margin ${(mExe(1) * 100).toFixed(1)}% < 8%`);
+});
+
+// ---- text-legibility orbit cone (2026-12-24 verification-001 follow-up) ----
+// Board/tracker labels are flat-printed text3d solids (closed 2-manifolds —
+// proven; backfaces depth-hidden), readable only from the printed (south)
+// side. QA found them "backwards" after free orbiting behind a board. The fix
+// cones the camera (ORBIT_LIMITS in cameraPresets.js): azimuth +/-60deg and
+// polar <=75deg. These tests pin the cone's two jobs: (1) every authored
+// preset stays inside it (phase glides unaffected), and (2) no viewpoint
+// reachable inside it can see the text upside-down/mirrored (|theta| < 90deg,
+// where theta = camera azimuth as seen from the label center; >=90deg =
+// upside-down "backwards"). Full derivation + sampling numbers:
+// AGENT_PERFORMANCE.md 2026-12-24 text-legibility entry.
+
+// label centers in WORLD coords (Scene wrapper maps asset (x,y,z)->(x,z,-y)):
+// boards at asset (+/-0.3, 0.3) -> world (+/-0.3, ·, -0.3), label plane
+// y~0.765 (tabletop 0.745 + slab 0.016 + glyph depth 0.006); tracker asset
+// (0, 0.12) -> world (0, ·, -0.12), rail top y~0.757+glyphs.
+const LABEL_CENTERS = [
+  [-0.3, 0.765, -0.3],
+  [0.3, 0.765, -0.3],
+  [0, 0.76, -0.12],
+];
+
+// spherical placement around a target, three.js/camera-controls convention:
+// azimuth 0 = +z (south = the printed side), polar 0 = straight up.
+function orbitPoint(target, azRad, polarRad, r) {
+  const sp = Math.sin(polarRad);
+  return [
+    target[0] + r * sp * Math.sin(azRad),
+    target[1] + r * Math.cos(polarRad),
+    target[2] + r * sp * Math.cos(azRad),
+  ];
+}
+
+test('ORBIT_LIMITS exclude behind/below and are sane', () => {
+  const { minAzimuthAngle: lo, maxAzimuthAngle: hi, maxPolarAngle: maxPo } = ORBIT_LIMITS;
+  assert.ok(Number.isFinite(lo) && Number.isFinite(hi) && Number.isFinite(maxPo));
+  // "behind the board" = |azimuth| >= 90deg must be unreachable
+  assert.ok(hi < Math.PI / 2, `maxAzimuth ${hi} must be < 90deg (behind must be unreachable)`);
+  assert.ok(lo > -Math.PI / 2, `minAzimuth ${lo} must be > -90deg`);
+  assert.ok(lo < 0 && hi > 0 && Math.abs(lo + hi) < 1e-12, 'azimuth cone symmetric around south (0)');
+  // below the table plane (polar >= 90deg) must be unreachable
+  assert.ok(maxPo < Math.PI / 2, `maxPolar ${maxPo} must be < 90deg (below-table must be unreachable)`);
+});
+
+test('every preset camera sits inside ORBIT_LIMITS (phase glides unaffected)', () => {
+  for (const [name, p] of Object.entries(CAMERA_PRESETS)) {
+    const off = [p.position[0] - p.target[0], p.position[1] - p.target[1], p.position[2] - p.target[2]];
+    const r = Math.hypot(...off);
+    const az = Math.atan2(off[0], off[2]);
+    const polar = Math.acos(Math.min(1, Math.max(-1, off[1] / r)));
+    assert.ok(az >= ORBIT_LIMITS.minAzimuthAngle - 1e-9 && az <= ORBIT_LIMITS.maxAzimuthAngle + 1e-9,
+      `${name}: azimuth ${((az * 180) / Math.PI).toFixed(1)}deg outside cone`);
+    assert.ok(polar <= ORBIT_LIMITS.maxPolarAngle + 1e-9,
+      `${name}: polar ${((polar * 180) / Math.PI).toFixed(1)}deg below maxPolar`);
+  }
+});
+
+test('no viewpoint reachable inside the cone sees label text upside-down/mirrored', () => {
+  const deg = Math.PI / 180;
+  let worstTheta = 0;
+  let belowPlaneAtNormalDistance = 0;
+  for (const p of Object.values(CAMERA_PRESETS)) {
+    const r0 = Math.hypot(
+      p.position[0] - p.target[0], p.position[1] - p.target[1], p.position[2] - p.target[2],
+    );
+    for (const r of [r0 * 0.5, r0, r0 * 2, 4, 8]) {
+      for (let az = ORBIT_LIMITS.minAzimuthAngle; az <= ORBIT_LIMITS.maxAzimuthAngle + 1e-12; az += 4 * deg) {
+        for (let po = 2 * deg; po <= ORBIT_LIMITS.maxPolarAngle + 1e-12; po += 4 * deg) {
+          const cam = orbitPoint(p.target, az, po, r);
+          for (const L of LABEL_CENTERS) {
+            const v = [cam[0] - L[0], cam[1] - L[1], cam[2] - L[2]];
+            if (v[1] <= 0) {
+              // below a label plane only happens at extreme dolly-in (inside
+              // the table volume, slab occludes the labels — not mirrored).
+              // Flag it if it is reachable at NORMAL distances (r >= 1m).
+              if (r >= 1) belowPlaneAtNormalDistance += 1;
+              continue;
+            }
+            // theta = in-plane text rotation for this viewer; 0 = perfect
+            // read (south), >= 90 = upside-down "backwards" (QA case).
+            worstTheta = Math.max(worstTheta, Math.abs(Math.atan2(v[0], v[2])));
+          }
+        }
+      }
+    }
+  }
+  const worstDeg = (worstTheta * 180) / Math.PI;
+  assert.ok(worstTheta < Math.PI / 2,
+    `reachable text rotation ${worstDeg.toFixed(1)}deg >= 90deg (upside-down/mirrored viewpoint inside cone!)`);
+  assert.equal(belowPlaneAtNormalDistance, 0,
+    'camera can get below a label plane at normal dolly distance (slab no longer occludes)');
+  // sanity: the OLD free orbit did reach the QA case — pin that the guard is
+  // about the cone, not about theta being trivially small everywhere.
+  const behind = orbitPoint(CAMERA_PRESETS.overview.target, Math.PI, 60 * deg, 3.62);
+  const vBehind = [behind[0] - LABEL_CENTERS[1][0], behind[1] - LABEL_CENTERS[1][1], behind[2] - LABEL_CENTERS[1][2]];
+  assert.ok(Math.abs((Math.atan2(vBehind[0], vBehind[2]) * 180) / Math.PI) > 150,
+    'demo: a behind-board viewpoint must read ~180deg (the excluded QA case)');
 });

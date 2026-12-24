@@ -768,3 +768,51 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   passes — the gap can no longer regress silently.
 - **Verified:** `node --test backend/test/*.test.js` -> 93/93 pass, exit 0
   (count unchanged; assertions strengthened, not added as new tests).
+
+---
+
+## 2026-12-24 — Text-legibility fix: board labels "backwards" from orbit-behind (verification-001 follow-up)
+
+- **Diagnosis (structural proof, not guess):** a scratch GLB probe verified
+  every label mesh (board_liberal_labels, all 3 board_fascist_*_labels,
+  tracker_labels) is a CLOSED 2-MANIFOLD — every undirected edge shared by
+  exactly 2 triangles (e.g. fascist 9/10 labels: 7080 verts / 3540 tris /
+  5310 edges, all count=2) — and all label node transforms are identity.
+  Consequence: backfaces are ALWAYS depth-hidden by frontfaces, so the
+  "mirrored from behind" look is the back-cap's GEOMETRIC projection, not a
+  culling artifact. three.js DoubleSide / sculta mat(double_sided) are visual
+  NO-OPS for these solids (planner options (a)/(b)-material ruled out with
+  data). Label geometry is baked into ONE node per board, so rotating or
+  billboarding that node around the board center tears alignment: title at
+  script y=+0.070 would land at -0.070 and the slot row at y=-0.056 would
+  land on the recesses (y=+0.010±0.048) / power plates. Per-glyph splitting
+  would mean regenerating 4 board GLBs and swapping the approved embossed
+  look for tilted plaques. => the only fix that preserves the look AND the
+  alignment is constraining the VIEWING geometry: cone the camera to the
+  printed (south) side.
+- **Fix:** ORBIT_LIMITS exported from cameraPresets.js (azimuth ±60°,
+  maxPolarAngle 75°; three.js/camera-controls convention: azimuth 0 = +z =
+  the readable side, polar 0 = up) and passed declaratively to drei
+  <CameraControls> in Scene.jsx (verified against installed camera-controls
+  index.d.ts: min/maxAzimuthAngle + min/maxPolarAngle exist; drei forwards
+  restProps to the instance via <primitive>). No GLB/sculta changes; presets
+  and phase glides untouched (all three sit at azimuth 0°, polar 35.7-45°).
+- **Verification (sampled, not hand-waved):** script swept the whole cone
+  (az ±60° × polar 2..75° step 2° × radii {0.5×,1×,2× preset radii, 4, 8 m}
+  × all 3 preset targets × 3 label centers = 214,171 above-plane viewpoints):
+  worst in-plane text rotation 59.23° (at the r=8m zoomed-out edge) — the
+  upside-down/mirrored threshold is 90°, so NO reachable viewpoint inside the
+  cone can see mirrored text; 59° is mild foreshortening, never chirality
+  flip (above-plane views always see the printed top faces). Below-plane
+  viewpoints (slab-occluded, not mirrored) occur ONLY at extreme dolly-in
+  r<=0.7m (inside the table volume — pre-existing degenerate zone). Old free
+  orbit demonstrably reached theta=180° (the QA screenshot case) — now
+  excluded. 3 permanent tests added to cameraPresets.test.js (limits sane &
+  symmetric; every preset inside the cone; cone-wide sampling assert
+  |theta|<90° + no below-plane at r>=1m + the 180° behind-demo).
+- **Verified:** web suite 38/38 pass (35 prior + 3 new), exit 0; build exit 0;
+  lint exit 0. NOT verified: on-screen legibility at cone edges (text-only
+  agent) — planner screenshot pass should orbit to the ±60° extremes.
+- **If the planner wants stricter head-on reading:** narrow maxAzimuthAngle
+  to ±45° (worst-case rotation drops to ~45°) — one constant change, tests
+  adapt automatically (they assert <90°, not the exact value).

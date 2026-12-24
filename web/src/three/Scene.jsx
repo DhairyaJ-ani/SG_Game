@@ -43,7 +43,7 @@ import { Canvas } from '@react-three/fiber';
 import { CameraControls, Environment } from '@react-three/drei';
 import { EffectComposer, Bloom, ChromaticAberration, Vignette } from '@react-three/postprocessing';
 import BoardScene from './BoardScene';
-import { CAMERA_PRESETS, presetForPhase } from './cameraPresets';
+import { CAMERA_PRESETS, ORBIT_LIMITS, presetForPhase } from './cameraPresets';
 
 // seconds for a camera glide between phase presets
 const SMOOTH_TIME = 0.6;
@@ -56,7 +56,18 @@ function CameraRig({ phase }) {
       controls.current.setLookAt(...p.position, ...p.target, true);
     }
   }, [phase]);
-  return <CameraControls ref={controls} makeDefault smoothTime={SMOOTH_TIME} />;
+  return (
+    <CameraControls
+      ref={controls}
+      makeDefault
+      smoothTime={SMOOTH_TIME}
+      // "printed side" cone: keeps board/tracker text legible (never viewed
+      // from behind/below) — derivation + proofs in cameraPresets.js
+      minAzimuthAngle={ORBIT_LIMITS.minAzimuthAngle}
+      maxAzimuthAngle={ORBIT_LIMITS.maxAzimuthAngle}
+      maxPolarAngle={ORBIT_LIMITS.maxPolarAngle}
+    />
+  );
 }
 
 class SceneErrorBoundary extends Component {
