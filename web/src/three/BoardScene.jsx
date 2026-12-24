@@ -9,8 +9,9 @@
 // holder-only private card arrays) and lets React reconciliation do the rest.
 import { useMemo } from 'react';
 import { Html } from '@react-three/drei';
-import { useModel, tintedMaterial, NODE_NAMES } from './models';
+import { useModel, tintedMaterial, useTileArtwork, NODE_NAMES } from './models';
 import { woodGrainMaterial } from './woodTexture';
+import { TILE_ARTWORK_Z } from './artwork';
 import {
   TABLE,
   BOARD_PLACEMENT,
@@ -110,11 +111,30 @@ function PolicyBoards({ state }) {
   );
 }
 
+// One policy tile = the shared GLB mesh (party-tinted body: rim/bevel/sides
+// keep the tint as the card's frame) + the artwork decal floated just above
+// the recessed panel (models.js useTileArtwork / artwork.js). Used by BOTH
+// the enacted-board tiles and the floating private hand tiles — same tile,
+// same local decal offset, no rotation anywhere (script frame +z = up).
+function PolicyTileInstance({ tile, material, artwork, position }) {
+  return (
+    <group position={position}>
+      <mesh geometry={tile.geometry} material={material} />
+      <mesh
+        geometry={artwork.geometry}
+        material={artwork.material}
+        position={[0, 0, TILE_ARTWORK_Z]}
+      />
+    </group>
+  );
+}
+
 // Enacted policies rendered as tinted tiles sitting in the boards' recesses
 // (slot math + recess floor z from layout.js, copied from the .sculta headers).
 function EnactedTiles({ state }) {
   const { nodes } = useModel('policyTile');
   const tile = nodes[NODE_NAMES.policyTile];
+  const artwork = useTileArtwork();
   const mats = useMemo(
     () => ({
       liberal: tintedMaterial(tile.material, TILE_TINTS.liberal),
@@ -130,10 +150,11 @@ function EnactedTiles({ state }) {
   for (let i = 0; i < liberalCount; i += 1) {
     const p = tileSlotPosition('liberal', i);
     tiles.push(
-      <mesh
+      <PolicyTileInstance
         key={`lib-${i}`}
-        geometry={tile.geometry}
+        tile={tile}
         material={mats.liberal}
+        artwork={artwork.liberal}
         position={[BOARD_PLACEMENT.liberal.x + p[0], BOARD_PLACEMENT.liberal.y + p[1], TABLE.topZ + p[2]]}
       />,
     );
@@ -141,10 +162,11 @@ function EnactedTiles({ state }) {
   for (let i = 0; i < fascistCount; i += 1) {
     const p = tileSlotPosition('fascist', i);
     tiles.push(
-      <mesh
+      <PolicyTileInstance
         key={`fas-${i}`}
-        geometry={tile.geometry}
+        tile={tile}
         material={mats.fascist}
+        artwork={artwork.fascist}
         position={[BOARD_PLACEMENT.fascist.x + p[0], BOARD_PLACEMENT.fascist.y + p[1], TABLE.topZ + p[2]]}
       />,
     );
@@ -177,6 +199,7 @@ function Tracker({ state }) {
 function PrivateCards({ state }) {
   const { nodes } = useModel('policyTile');
   const tile = nodes[NODE_NAMES.policyTile];
+  const artwork = useTileArtwork();
   const mats = useMemo(
     () => ({
       liberal: tintedMaterial(tile.material, TILE_TINTS.liberal),
@@ -188,10 +211,11 @@ function PrivateCards({ state }) {
     if (!Array.isArray(cards) || cards.length === 0) return null;
     const positions = privateCardPositions(cards.length);
     return cards.map((party, i) => (
-      <mesh
+      <PolicyTileInstance
         key={`${keyPrefix}-${i}`}
-        geometry={tile.geometry}
+        tile={tile}
         material={mats[party] || mats.liberal}
+        artwork={artwork[party] || artwork.liberal}
         position={[positions[i][0], positions[i][1], PRIVATE_CARD_Z]}
       />
     ));

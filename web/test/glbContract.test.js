@@ -11,8 +11,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import {
+  ARTWORK_FIT_H,
+  ARTWORK_FIT_W,
+  TEXTURE_PATHS,
+  TILE_ARTWORK_Z,
+  fitArtworkRect,
+} from '../src/three/artwork.js';
 
 const MODELS_DIR = fileURLToPath(new URL('../public/models/', import.meta.url));
+const TEXTURES_DIR = fileURLToPath(new URL('../public/textures/', import.meta.url));
 const EPS = 2e-3; // sizes are exported floats; allow tiny rounding
 
 // node name -> [expected x, y, z size] or null = presence-only check.
@@ -159,4 +167,82 @@ test('bottom-referenced assets start at file y=0 (grounded placement)', () => {
       assert.ok(Math.abs(e.min[1]) <= EPS, `${file}:${nodeName} file y-min ${e.min[1]} != 0 (not bottom-referenced?)`);
     }
   }
+});
+
+// ---- policy tile artwork contract (2026-12-24 policy-artwork task) ----------
+// The real STS policy-card images are applied at runtime as DECAL PLANES
+// (src/three/artwork.js + models.js useTileArtwork) because (a)
+// policy_tile.glb ships no TEXCOORD_0 and (b) the tinted recessed border must
+// stay visible as the card's frame. Three load-bearing facts, pinned here:
+//   1. the texture files exist under public/textures/ and are real JPEGs;
+//   2. fitArtworkRect contain-fits the real image aspect (no stretch) inside
+//      the fit box, which itself sits inside the 0.058 x 0.078 recess opening;
+//   3. policy_tile.glb's recess floor is at script z=0.005 (file y=0.005 under
+//      the Y-up file convention) with the rim top at 0.008 — so
+//      TILE_ARTWORK_Z=0.0053 floats INSIDE the recess. A regeneration that
+//      moves the floor would sink or float the decal; this test fails first.
+function positionHeights(file, nodeName) {
+  const b = fs.readFileSync(`${MODELS_DIR}${file}`);
+  const jsonLen = b.readUInt32LE(12);
+  const gltf = JSON.parse(b.toString('utf8', 20, 20 + jsonLen));
+  const binStart = 20 + jsonLen + 8;
+  const node = gltf.nodes.find((n) => n.name === nodeName);
+  const prim = gltf.meshes[node.mesh].primitives[0];
+  const pos = gltf.accessors[prim.attributes.POSITION];
+  const off = binStart + (pos.byteOffset || 0);
+  const heights = new Set();
+  for (let i = 0; i < pos.count; i += 1) {
+    // file y = script z (vertical) — see the Y-up frame contract above
+    heights.add(Math.round(b.readFloatLE(off + i * 12 + 4) * 1e6) / 1e6);
+  }
+  return { heights: [...heights], attrs: Object.keys(prim.attributes) };
+}
+
+test('policy artwork textures exist under public/textures and are JPEGs', () => {
+  const want = { liberal: 'policy_liberal.jpg', fascist: 'policy_fascist.jpg' };
+  for (const [party, name] of Object.entries(want)) {
+    assert.equal(TEXTURE_PATHS[party], `/textures/${name}`, `TEXTURE_PATHS.${party} drifted`);
+    const file = `${TEXTURES_DIR}${name}`;
+    assert.ok(fs.existsSync(file), `missing ${file} (copy from repo-root assets/Policies/ — note source filename misspelling "Facist_policy.jpg")`);
+    const head = fs.readFileSync(file).subarray(0, 3);
+    assert.deepEqual([...head], [0xff, 0xd8, 0xff], `${name}: not a JPEG (no FFD8FF magic)`);
+  }
+});
+
+test('fitArtworkRect contain-fits the real card art without stretching', () => {
+  // real dimensions of the copied sources, verified with `file` on
+  // 2026-12-24: Liberal_policy.jpg 2846x4096, Facist_policy.jpg 2856x4096
+  const SOURCES = [
+    ['liberal', 2846, 4096],
+    ['fascist', 2856, 4096],
+  ];
+  for (const [party, imgW, imgH] of SOURCES) {
+    const [w, h] = fitArtworkRect(imgW, imgH);
+    const aspect = imgW / imgH;
+    assert.ok(Math.abs(w / h - aspect) < 1e-9, `${party}: decal aspect ${w / h} != image aspect ${aspect} (stretched!)`);
+    assert.ok(w <= ARTWORK_FIT_W + 1e-12 && h <= ARTWORK_FIT_H + 1e-12, `${party}: decal ${w}x${h} exceeds fit box`);
+    assert.ok(
+      Math.abs(w - ARTWORK_FIT_W) < 1e-12 || Math.abs(h - ARTWORK_FIT_H) < 1e-12,
+      `${party}: contain-fit must fill one axis exactly`,
+    );
+    // the fit box (1mm margin per side) must sit inside the recess opening
+    // 0.058 x 0.078 (policy_tile.sculta cut()) — else the decal overlaps the rim
+    assert.ok(w < 0.058 && h < 0.078, `${party}: decal ${w}x${h} does not fit the 0.058x0.078 recess opening`);
+  }
+  // fail-loud on garbage input (never a silent 0-sized plane)
+  assert.throws(() => fitArtworkRect(0, 100));
+});
+
+test('policy_tile recess floor/rim heights pin the decal offset (and there are no UVs)', () => {
+  const { heights, attrs } = positionHeights('policy_tile.glb', 'policy_tile');
+  const has = (z) => heights.some((h) => Math.abs(h - z) <= EPS);
+  assert.ok(has(0.005), `recess floor plane at file y=0.005 missing (heights: ${heights.join(',')}) — decal offset stale`);
+  assert.ok(has(0.008), `rim top at file y=0.008 missing — tile geometry changed`);
+  assert.ok(
+    TILE_ARTWORK_Z > 0.005 && TILE_ARTWORK_Z < 0.008,
+    `TILE_ARTWORK_Z=${TILE_ARTWORK_Z} not inside the recess (floor 0.005 .. rim 0.008)`,
+  );
+  // the decal approach EXISTS because the tile has no UVs — if a future regen
+  // adds them, update artwork.js/models.js rationale rather than ignore this
+  assert.ok(!attrs.includes('TEXCOORD_0'), 'policy_tile.glb grew TEXCOORD_0 — artwork.js decal rationale is stale');
 });

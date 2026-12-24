@@ -7,7 +7,14 @@
 // useGLTF(...).nodes; web/test/glbContract.test.js asserts every name (plus
 // materials, bounding sizes and watertight flags) exists in the compiled GLBs.
 // Keep the two in sync.
-import { useGLTF } from '@react-three/drei';
+import { useMemo } from 'react';
+import { useGLTF, useTexture } from '@react-three/drei';
+import { MeshStandardMaterial, PlaneGeometry, SRGBColorSpace } from 'three';
+import {
+  TEXTURE_PARTIES,
+  TEXTURE_PATHS,
+  fitArtworkRect,
+} from './artwork';
 
 // ---- coordinate-frame bridge (2026-12-24 live-QA frame fix) --------------
 // The Sculta compiler ALREADY converts geometry to the glTF-standard Y-up
@@ -79,10 +86,13 @@ export function useModel(key) {
   return toScriptFrame(useGLTF(path));
 }
 
-// Kick off every GLB fetch up-front so Suspense resolves before the first
-// game_update arrives. Idempotent (loader cache).
+// Kick off every GLB + texture fetch up-front so Suspense resolves before the
+// first game_update arrives. Idempotent (loader cache).
 export function preloadAllModels() {
   Object.values(MODEL_PATHS).forEach((url) => useGLTF.preload(url));
+  // textures suspend the WHOLE BoardScene subtree (one shared Suspense
+  // boundary) — preloading avoids a visible pop on the first game_update
+  useTexture.preload(Object.values(TEXTURE_PATHS));
 }
 
 // The GLBs ship neutral placeholder materials (seat_neutral, tile_neutral —
@@ -94,4 +104,34 @@ export function tintedMaterial(baseMaterial, color) {
   const m = baseMaterial.clone();
   m.color.set(color);
   return m;
+}
+
+// ---- policy tile artwork (2026-12-24 policy-artwork task) ------------------
+// Loads both policy-card images and builds ONE decal material+geometry per
+// party (see artwork.js for why decals instead of material maps). Suspends
+// until both images load — safe: BoardScene renders inside Scene.jsx's
+// <Suspense> boundary, and preloadAllModels() warms the cache at boot.
+// Returns { liberal: {material, geometry}, fascist: {material, geometry} }.
+export function useTileArtwork() {
+  const textures = useTexture([TEXTURE_PATHS.liberal, TEXTURE_PATHS.fascist]);
+  return useMemo(() => {
+    const out = {};
+    TEXTURE_PARTIES.forEach((party, i) => {
+      // clone before configuring: mutates OUR instance instead of the shared
+      // loader-cache object (react-hooks/immutability), and THREE clones share
+      // the underlying Source so the image still uploads to the GPU once
+      const tex = textures[i].clone();
+      // color map => sRGB decode; anisotropy matches the wood-grain precedent
+      tex.colorSpace = SRGBColorSpace;
+      tex.anisotropy = 4;
+      const [w, h] = fitArtworkRect(tex.image.width, tex.image.height);
+      out[party] = {
+        // white base color: the artwork IS the color (no double-tint like
+        // tintedMaterial applies to the tile body underneath)
+        material: new MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0 }),
+        geometry: new PlaneGeometry(w, h),
+      };
+    });
+    return out;
+  }, [textures]);
 }

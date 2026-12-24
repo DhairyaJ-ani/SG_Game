@@ -816,3 +816,52 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
 - **If the planner wants stricter head-on reading:** narrow maxAzimuthAngle
   to ±45° (worst-case rotation drops to ~45°) — one constant change, tests
   adapt automatically (they assert <90°, not the exact value).
+
+---
+
+## 2026-12-24 — Policy tile artwork: real STS card images on enacted + private tiles (policy-artwork task)
+
+- **Approach: runtime decal planes, not material maps / not GLB regen.**
+  policy_tile.glb ships NORMAL+POSITION only (no TEXCOORD_0 — now pinned by a
+  contract test), so a map would need a runtime UV-unwrap pass; and the recessed
+  border should stay party-tinted as the card's frame anyway. Instead each tile
+  renders the shared GLB mesh (tinted body, unchanged) PLUS a textured plane
+  contain-fit inside the 0.058x0.078 recess opening, floated 0.3mm above the
+  recess floor (GLB-verified at script z=0.005; rim top 0.008). Depth-buffer
+  granularity at gameplay distances (~5um at 3m with near=0.1/far=60) is far
+  below the 0.3mm gap => no z-fighting; gap invisible at table scale.
+- **Assets:** repo-root `assets/Policies/Liberal_policy.jpg` (2846x4096) and
+  `Facist_policy.jpg` (2856x4096 — source misspelling left untouched) copied
+  byte-identical to `web/public/textures/policy_liberal.jpg` /
+  `policy_fascist.jpg` (targets normalized; ~480KB each, no downscale needed).
+- **Math (test-pinned, not hand-waved):** `fitArtworkRect` contain-fits the
+  image aspect into a 0.056x0.076 box (1mm margin/side inside the recess):
+  both cards are taller-aspect than the box, so height fills exactly and width
+  letterboxes to ~0.0526-0.0528m — zero stretch, art never overlaps the rim.
+  Orientation: PlaneGeometry v=1 at +y + three.js flipY => image-up maps to
+  script +y (north) = readable from the south camera, same convention as board
+  labels. Textures: cloned (shares GPU Source), SRGBColorSpace, anisotropy 4
+  (wood-grain precedent), white base color (artwork IS the color — no
+  double-tint), roughness 0.55.
+- **Wiring:** new pure module `src/three/artwork.js` (paths/constants/math —
+  dependency-free so node tests import it; models.js is NOT node-importable);
+  `useTileArtwork()` hook in models.js (drei useTexture with array input —
+  verified against installed drei 10.7.9 source: array in => array out in
+  order; suspends safely inside Scene.jsx's existing BoardScene Suspense
+  boundary; `useTexture.preload` added to preloadAllModels so the first
+  game_update doesn't pop the whole 3D subtree); BoardScene.jsx renders tiles
+  through a new `PolicyTileInstance` (tile mesh + decal) used by BOTH
+  EnactedTiles and PrivateCards — one code path, no rotation anywhere.
+- **Tests (+3, suite 38 -> 41):** texture files exist + JPEG magic;
+  fitArtworkRect aspect/no-stretch/fits-recess for both real card sizes +
+  throws on garbage input; recess floor/rim heights pin TILE_ARTWORK_Z and
+  the no-TEXCOORD_0 rationale. glbContract test also documents (pre-existing,
+  out of scope, worth a future ticket): EVERY model GLB has its NORMAL
+  bufferView byte-identical to POSITION (sculta exporter quirk — three.js
+  normalizes, so assets light radially; QA-accepted look, untouched here).
+- **Verified:** web suite 41/41 pass exit 0; build exit 0 (textures confirmed
+  in dist/textures/); lint exit 0 with ZERO warnings (fixed a
+  react-hooks/immutability warning by cloning before configuring). NOT
+  verified: on-screen appearance (text-only agent) — planner screenshot pass
+  should check enacted board tiles + private hand tiles from the legislative
+  preset.
