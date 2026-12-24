@@ -457,3 +457,118 @@ input {
   white-space: nowrap;
   user-select: none;
 }
+
+/* --- responsive / mobile (2026-12-24 user work order item 2) ------------------
+   Target: 375–430px phones — no horizontal scroll, 44px+ tap targets.
+   Gesture/tap topology (all verified against installed sources, not assumed):
+   - camera-controls sets touch-action:none on its OWN domElement
+     (camera-controls.module.js:1133/1199) with one-finger rotate / two-finger
+     dolly+truck defaults (:670-676) — canvas gestures never fight the browser;
+   - .app is pointer-events:none with interactive elements re-enabled, so taps
+     on DOM buttons work and empty areas fall through to the canvas (touch
+     included — pointer events are unified);
+   - drei <Html> seat-tag wrappers are pointer-events:none (drei Html.js:146
+     + BoardScene.jsx style), so they never block taps;
+   - only .scene-layer opts out of browser scrolling — DOM panels stay
+     scrollable by dragging on themselves.
+   STRUCTURAL verification only (see web/test/mobileCss.test.js): a real
+   mobile-device QA pass by the planner is still required. */
+
+@media (max-width: 640px) {
+  .app {
+    padding: 8px 10px 24px;
+    gap: 10px;
+  }
+
+  /* iOS Safari auto-zooms the page when a focused input has font-size < 16px */
+  input {
+    font-size: 16px;
+    padding: 10px 12px;
+  }
+
+  /* 44px minimum tap targets */
+  button {
+    min-height: 44px;
+    padding: 10px 16px;
+    font-size: 16px;
+  }
+
+  .error-banner .close-x {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+  }
+
+  /* topbar: wrap the connection badge instead of forcing width */
+  .topbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .phase-label {
+    min-width: 0;
+  }
+
+  /* stack action rows (lobby buttons, vote ja/nein, veto ja/nein) */
+  .lobby-actions,
+  .vote-buttons {
+    flex-direction: column;
+  }
+
+  .vote-buttons .ja,
+  .vote-buttons .nein {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .modal-buttons button {
+    flex: 1 1 100%;
+  }
+
+  /* policy hand: cards share the row width instead of fixed 90px columns */
+  .policy-card {
+    flex: 1 1 90px;
+    max-width: 120px;
+  }
+
+  /* long usernames must not push the reveal table past the viewport */
+  .reveal-table th,
+  .reveal-table td {
+    overflow-wrap: anywhere;
+  }
+
+  /* camera gestures belong to the canvas layer; DOM UI on top stays tappable
+     (belt-and-braces on top of camera-controls' own touch-action handling) */
+  .scene-layer {
+    touch-action: none;
+  }
+
+  /* last-resort guard: nothing may create horizontal page scroll */
+  html, body {
+    overflow-x: hidden;
+  }
+}
+
+@media (max-width: 430px) {
+  .panel {
+    padding: 12px 14px;
+  }
+
+  .policy-board {
+    padding: 8px 10px;
+    gap: 8px 12px;
+  }
+
+  /* nomination / power-target grids become single-column */
+  .button-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .join-panel {
+    max-width: none;
+  }
+
+  .modal {
+    padding: 16px;
+  }
+}

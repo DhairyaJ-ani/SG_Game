@@ -897,3 +897,36 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
 - **Verified:** web suite 45/45 pass exit 0; build exit 0; lint exit 0. NOT
   verified: real-browser click-through (text-only agent) — planner should
   confirm the button flow + bot 🤖 tags in a live lobby.
+
+---
+
+## 2026-12-24 — Mobile responsiveness pass (user work order item 2 of 4)
+
+- **What:** added the first @media breakpoints to web/src/index.css (640px +
+  430px): stacked lobby/vote/veto action rows, 44px min tap targets
+  (button + error-banner close-x), 16px mobile input font (iOS Safari
+  auto-zooms focused inputs < 16px), topbar wrap, policy-card flex sizing,
+  reveal-table overflow-wrap, single-column nomination/power grids at <=430px,
+  touch-action:none on .scene-layer, html/body overflow-x:hidden guard.
+- **Gesture/tap topology VERIFIED from installed sources (not assumed):**
+  camera-controls sets touch-action:none on its own domElement
+  (camera-controls.module.js:1133/1199) with one-finger TOUCH_ROTATE /
+  two-finger TOUCH_DOLLY_TRUCK defaults (:670-676); .app is
+  pointer-events:none with interactive elements re-enabled (touch included);
+  drei <Html> seat-tag wrappers are pointer-events:none (drei web/Html.js:146
+  + BoardScene.jsx:48 style) so they never block taps; only .scene-layer
+  opts out of browser scrolling so DOM panels stay scrollable.
+- **Verification:** +5 structural pin tests (web/test/mobileCss.test.js —
+  breakpoint existence, 16px input floor, 44px tap floor, touch-action +
+  overflow-x guards, stack rules); suite 45 -> 50 pass exit 0; build exit 0
+  with BOTH media queries confirmed in dist CSS (minifier emits the
+  equivalent `@media (width<=640px)` / `(width<=430px)`); lint exit 0.
+  Structural overflow audit: only fixed widths left are 18px slots and the
+  90px policy-card base (mobile-flex overridden); no inline width styles in
+  any component. 375px viewport -> 355px content width; all row contents
+  (2x110px vote buttons=232px, 3x90px cards=294px, modal/table width:100%)
+  fit without horizontal scroll.
+- **NOT verified (stated plainly):** no real mobile device or browser was
+  available (text-only agent) — the planner must do a real-device QA pass
+  (375-430px): page scroll vs camera-drag feel, tap responsiveness over the
+  canvas, iOS input zoom, and landscape behavior.
