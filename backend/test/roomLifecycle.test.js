@@ -1,0 +1,297 @@
+'use strict';
+
+// ============================================================================
+// roomLifecycle.test.js — room lifecycle management through the REAL socket
+// dispatch layer (fake io + in-memory store), two features from the
+// 2026-12-24 ops/security dispatch:
+//   1. empty-room GC: when the last REAL (non-bot) player's socket disconnects,
+//      the room is deleted from the store after a grace period; a reconnect
+//      within the window cancels the deletion (rebind-by-username intact).
+//   2. request_rematch: a finished game resets to a fresh 'waiting' state with
+//      the SAME players, validated reject-before-mutate.
+// Timer determinism follows the established suite pattern (botController.test/
+// socketDispatch.test): near-zero injectable grace via attachSocketHandlers
+// options + real-time sleeps with generous margins — no fake-timer infra.
+// Run: node --test backend/test/
+// ============================================================================
+
+const test = require('node:test');
+const assert = require('node:assert');
+const { attachSocketHandlers } = require('../index');
+const { createMemoryStore } = require('../store');
+
+const GRACE_MS = 30; // injected grace for tests (production default: 45000)
+const MARGIN_MS = 150; // real-time sleep margin: 5x the grace — CI-slow-safe
+
+// --- fake socket.io (mirrors socketDispatch.test.js) ---------------------------
+
+let sockSeq = 0;
+
+function createFakeIo() {
+  const rooms = new Map(); // roomId -> Set<socket>
+  const connectionHandlers = [];
+  const io = {
+    _rooms: rooms,
+    on(event, fn) {
+      assert.equal(event, 'connection');
+      connectionHandlers.push(fn);
+    },
+    in(roomId) {
+      return {
+        async fetchSockets() {
+          return Array.from(rooms.get(roomId) || []);
+        },
+        emit(event, payload) {
+          for (const s of rooms.get(roomId) || []) s.emit(event, payload);
+        },
+      };
+    },
+    to(roomId) {
+      return io.in(roomId);
+    },
+    _connect(socket) {
+      for (const fn of connectionHandlers) fn(socket);
+    },
+  };
+  return io;
+}
+
+function createFakeSocket(io) {
+  const socket = {
+    id: `sock${++sockSeq}`,
+    data: {},
+    handlers: Object.create(null),
+    emitted: [],
+    join(room) {
+      if (!io._rooms.has(room)) io._rooms.set(room, new Set());
+      io._rooms.get(room).add(socket);
+      return Promise.resolve();
+    },
+    emit(event, payload) {
+      socket.emitted.push({ event, payload });
+    },
+    on(event, fn) {
+      socket.handlers[event] = fn;
+    },
+  };
+  return socket;
+}
+
+// Simulate a real socket.io disconnect: the socket LEAVES its rooms first,
+// then the 'disconnect' handler fires (real socket.io fires 'disconnect' only
+// after the socket has left all rooms — production code relies on this: the
+// departing socket must be absent from fetchSockets() during the check).
+function disconnectSocket(io, socket) {
+  for (const set of io._rooms.values()) set.delete(socket);
+  assert.equal(typeof socket.handlers.disconnect, 'function', 'disconnect handler registered');
+  socket.handlers.disconnect();
+}
+
+function silentLog(errors, warns) {
+  return {
+    log() {},
+    warn: (...args) => (warns || []).push(args),
+    error: (...args) => errors.push(args),
+  };
+}
+
+// Let every queued promise continuation (room-lock chains, broadcasts) settle.
+function flush(times = 60) {
+  let p = Promise.resolve();
+  for (let i = 0; i < times; i++) {
+    p = p.then(() => new Promise((resolve) => setImmediate(resolve)));
+  }
+  return p;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Dispatch one event and wait for its ack (with a hang guard).
+async function send(socket, event, payload) {
+  assert.ok(socket.handlers[event], `handler registered for ${event}`);
+  const result = { response: undefined, ackCount: 0 };
+  const acked = new Promise((resolve) => {
+    socket.handlers[event](payload, (res) => {
+      result.ackCount += 1;
+      result.response = res;
+      resolve();
+    });
+  });
+  const timeout = new Promise((_, reject) => {
+    setTimeout(() => reject(new Error(`ack timeout for ${event}`)), 3000);
+  });
+  await Promise.race([acked, timeout]);
+  await flush();
+  return result;
+}
+
+function attach(io, store, errors, warns) {
+  attachSocketHandlers(io, store, {
+    log: silentLog(errors, warns),
+    botDelay: { min: 0, max: 1 }, // near-zero bot delays (same as botController tests)
+    emptyRoomGraceMs: GRACE_MS, // near-zero grace: deletion tests stay fast
+  });
+}
+
+// Join one human socket into a room; returns the socket + ack response.
+async function joinHuman(io, room, username) {
+  const s = createFakeSocket(io);
+  io._connect(s);
+  const res = await send(s, 'join_room', { roomId: room, username });
+  assert.equal(res.response.ok, true, `join ${username}@${room}: ${JSON.stringify(res.response)}`);
+  assert.equal(res.ackCount, 1);
+  return s;
+}
+
+// ============================================================================
+// Item 1: empty-room GC
+// ============================================================================
+
+test('empty-room GC: last real player disconnects -> room deleted after the grace period', async () => {
+  const io = createFakeIo();
+  const errors = [];
+  const store = createMemoryStore();
+  attach(io, store, errors);
+
+  const s1 = await joinHuman(io, 'gc-del', 'alice');
+  assert.ok(store._games.has('gc-del'), 'game exists while a player is connected');
+
+  disconnectSocket(io, s1);
+  await flush();
+  // Grace has NOT elapsed yet at the moment of disconnect — the room must
+  // survive the check itself (deletion is scheduled, not instant).
+  assert.ok(store._games.has('gc-del'), 'room survives the disconnect instant (grace window open)');
+
+  await sleep(GRACE_MS + MARGIN_MS);
+  await flush();
+  assert.equal(store._games.has('gc-del'), false, 'room deleted after the grace period elapsed');
+  assert.deepEqual(errors, [], 'no internal errors');
+});
+
+test('empty-room GC: reconnect within the grace window cancels deletion and rebinds the same player id', async () => {
+  const io = createFakeIo();
+  const errors = [];
+  const store = createMemoryStore();
+  attach(io, store, errors);
+
+  const s1 = await joinHuman(io, 'gc-cancel', 'alice');
+  const playerIdBefore = s1.data.playerId;
+  disconnectSocket(io, s1);
+
+  // Reconnect WELL inside the grace window: rebind-by-username (ruling A5).
+  const s2 = await joinHuman(io, 'gc-cancel', 'alice');
+  assert.equal(s2.data.playerId, playerIdBefore, 'reconnect rebinds the SAME stable player id');
+  assert.equal(s2.data.roomId, 'gc-cancel');
+
+  await sleep(GRACE_MS * 4 + MARGIN_MS); // far past any possible grace period
+  await flush();
+  assert.ok(store._games.has('gc-cancel'), 'room NOT deleted: the reconnect cancelled the pending deletion');
+  assert.deepEqual(errors, [], 'no internal errors');
+});
+
+test('empty-room GC: no deletion while another real player is still connected; deletes when the last one leaves', async () => {
+  const io = createFakeIo();
+  const errors = [];
+  const store = createMemoryStore();
+  attach(io, store, errors);
+
+  const s1 = await joinHuman(io, 'gc-two', 'alice');
+  const s2 = await joinHuman(io, 'gc-two', 'bob');
+
+  disconnectSocket(io, s1); // one of two real players gone
+  await sleep(GRACE_MS * 3 + MARGIN_MS);
+  await flush();
+  assert.ok(store._games.has('gc-two'), 'room survives while bob is still connected');
+
+  disconnectSocket(io, s2); // the LAST real player
+  await sleep(GRACE_MS + MARGIN_MS);
+  await flush();
+  assert.equal(store._games.has('gc-two'), false, 'room deleted once the last real player is gone');
+  assert.deepEqual(errors, [], 'no internal errors');
+});
+
+test('empty-room GC: bots do not keep a room alive (bots have no real sockets)', async () => {
+  const io = createFakeIo();
+  const errors = [];
+  const store = createMemoryStore();
+  attach(io, store, errors);
+
+  const human = await joinHuman(io, 'gc-bots', 'alice');
+  // Two BOT seats joined through the real isBot wiring — each with its own
+  // socket present in the room (the QA-fill pattern from botController tests).
+  for (let i = 0; i < 2; i++) {
+    const b = createFakeSocket(io);
+    io._connect(b);
+    const res = await send(b, 'join_room', { roomId: 'gc-bots', username: `bot${i}`, isBot: true });
+    assert.equal(res.response.ok, true);
+  }
+  assert.equal(io._rooms.get('gc-bots').size, 3, 'all three sockets are in the room');
+
+  disconnectSocket(io, human); // the ONLY real player leaves; bot sockets remain
+  await sleep(GRACE_MS + MARGIN_MS);
+  await flush();
+  assert.equal(store._games.has('gc-bots'), false, 'room deleted: zero REAL players connected (bots do not count)');
+  assert.deepEqual(errors, [], 'no internal errors');
+});
+
+test('empty-room GC: a socket that never joined a room is a no-op on disconnect', async () => {
+  const io = createFakeIo();
+  const errors = [];
+  const store = createMemoryStore();
+  attach(io, store, errors);
+
+  const s = createFakeSocket(io);
+  io._connect(s); // no join_room: socket.data.roomId stays unset
+  disconnectSocket(io, s);
+  await sleep(GRACE_MS + MARGIN_MS);
+  await flush();
+  assert.equal(store._games.size, 0, 'no rooms exist or were touched');
+  assert.deepEqual(errors, [], 'no internal errors');
+});
+
+test('empty-room GC: an all-bot game mid-play is deleted cleanly once every socket is gone (bot-timer race covered)', async () => {
+  const io = createFakeIo();
+  const errors = [];
+  const warns = [];
+  const store = createMemoryStore();
+  attach(io, store, errors, warns);
+
+  // No-panic collectors: nothing may escape to the process level (pattern
+  // from the botController all-bot game test).
+  const uncaught = [];
+  const onUncaught = (e) => uncaught.push(e);
+  const onRejection = (r) => uncaught.push(r);
+  process.on('uncaughtException', onUncaught);
+  process.on('unhandledRejection', onRejection);
+
+  try {
+    const sockets = [];
+    for (let i = 0; i < 5; i++) {
+      const s = createFakeSocket(io);
+      io._connect(s);
+      const res = await send(s, 'join_room', { roomId: 'gc-botgame', username: `bot${i}`, isBot: true });
+      assert.equal(res.response.ok, true);
+      sockets.push(s);
+    }
+    const startRes = await send(sockets[0], 'start_game', {});
+    assert.equal(startRes.response.ok, true, `start_game: ${JSON.stringify(startRes.response)}`);
+
+    // Let the bot chain run a few actions (near-zero delays), then pull every
+    // socket — the room is now doomed (zero REAL players ever... here zero
+    // REAL players at all) and deletion must fire cleanly even with bot
+    // timers in flight / pending.
+    await sleep(10);
+    for (const s of sockets) disconnectSocket(io, s);
+    await sleep(GRACE_MS + MARGIN_MS);
+    await flush();
+
+    assert.equal(store._games.has('gc-botgame'), false, 'doomed bot-only room was deleted');
+    assert.deepEqual(errors, [], 'no internal errors through the whole deletion race');
+    assert.deepEqual(uncaught, [], 'nothing escaped to the process level');
+    // Warns are ALLOWED here: a bot dispatch landing after the delete takes
+    // the documented private-game_error no-socket path (log.warn) — benign.
+  } finally {
+    process.removeListener('uncaughtException', onUncaught);
+    process.removeListener('unhandledRejection', onRejection);
+  }
+});
