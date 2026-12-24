@@ -930,3 +930,24 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   available (text-only agent) — the planner must do a real-device QA pass
   (375-430px): page scroll vs camera-drag feel, tap responsiveness over the
   canvas, iOS input zoom, and landscape behavior.
+
+---
+
+## 2026-12-24 — Chair model redesign (user work order item 3 of 4)
+
+- **Problem (live QA):** seat.sculta read as a "dumbbell" — base disc + thin
+  0.035-radius post + round cushion + small floating back slab.
+- **Fix:** rebuilt as an unambiguous low-poly chair: 4 corner legs
+  (0.036 sq, z 0..0.420) + rectangular seat slab (0.34x0.34x0.035, top
+  z=0.435 ~ real-chair scale) + full-width upright backrest (0.34x0.040x0.260,
+  z 0.400..0.660) on the +y side — SAME side as the old backrest, so runtime
+  seat orientation/tinting is unchanged. Every joint is a VOLUME overlap
+  (legs pierce 0.020 into the slab; backrest pierces slab + rear legs) so the
+  CSG union is robustly watertight (compiler reports WT=ok, parts=1).
+- **Contract:** bbox exactly the pinned envelope 0.34x0.34x0.66, bottom
+  z=0, node "seat", material "seat_neutral" — glbContract MANIFEST UNCHANGED.
+  Regenerated seat.glb via `npx sculta-3d eval --strict --scene`.
+- **Verified:** sculta strict compile OK (WT=ok, V=49 F=94, vol 0.00918);
+  glbContract 15/15; full suite 50/50; build exit 0; lint exit 0.
+- **NOT verified:** real browser look — planner should screenshot a seat from
+  the legislative + game-over presets to confirm it reads as a chair.

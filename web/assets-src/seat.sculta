@@ -4,12 +4,26 @@
 # Compile: npx sculta-3d eval --strict --scene --out web/public/models/seat.glb web/assets-src/seat.sculta
 #
 # Conventions: meters, Z-up, bottom at z=0 (placed on the floor around the
-# table by 3d-scene-integration-001). Seat height ~0.40 m (real-chair scale).
-# NO per-player identity, text, or color baked in — tint/label at runtime.
-# Single watertight part named "seat": pedestal base + post + cushion + back.
+# table by 3d-scene-integration-001). NO per-player identity, text, or color
+# baked in — tint/label at runtime. Single watertight part named "seat".
+#
+# 2026-12-24 chair redesign (user work order item 3 of 4): the old pedestal
+# (base disc + thin post + round cushion + small floating slab) read as a
+# "dumbbell" in live QA. Replaced with an unambiguous low-poly chair:
+# 4 corner legs + rectangular seat slab + full-width upright backrest on the
+# +y side (same side as the old backrest, so runtime seat orientation is
+# unchanged). Every joint is a VOLUME overlap (legs pierce 0.020 into the
+# slab; backrest pierces the slab and the rear legs), which keeps the CSG
+# union robustly watertight. Bbox stays exactly the contract envelope
+# 0.34 x 0.34 x 0.66 (glbContract MANIFEST unchanged); seat top at z=0.435
+# (~real-chair scale). Low-poly boxes/cylinders only — no bevels.
 
-seat = cyl(0.170, 0.030, 24, z0=0)
-seat = seat | add(cyl(0.035, 0.330, 16, z0=0.030))
-seat = seat | add(cyl(0.160, 0.060, 24, z0=0.340))
-seat = seat | add(box(0.280, 0.045, 0.300, at=(0, 0.135, 0.510)))
+# 4 legs, 0.036 square, z 0..0.420 (top 0.020 inside the slab: overlap union)
+legs = [box(0.036, 0.036, 0.420, at=(sx * 0.142, sy * 0.142, 0.210))
+        for (sx, sy) in [(-1, -1), (-1, 1), (1, -1), (1, 1)]]
+
+seat = box(0.340, 0.340, 0.035, z0=0.400)          # seat slab, z 0.400..0.435
+seat = seat | add(legs)
+# backrest: full width, 0.040 thick, z 0.400..0.660, flush with the +y edge
+seat = seat | add(box(0.340, 0.040, 0.260, at=(0, 0.150, 0.530)))
 seat = seat | mat("seat_neutral", color=(0.52, 0.52, 0.56))
