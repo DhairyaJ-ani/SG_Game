@@ -749,3 +749,22 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   the scene; three.js only reads TANGENT for normal mapping).
 - **Verified:** tests 35/35, build exit 0, lint exit 0. NOT verified: on-screen
   grain/bevel appearance (text-only agent) — planner browser pass pending.
+
+---
+
+## 2026-12-24 — Backend hotfix: executed Hitler stayed "alive" in the game-over state (verification-001 QA)
+
+- **Bug:** `useExecution`'s Hitler branch returned `endGame(...)` WITHOUT
+  clearing `target.isAlive` (only the non-Hitler path did). Win condition was
+  correct (Liberal / hitler_executed) but the serialized game-over role-reveal
+  showed the executed Hitler as alive (confirmed live in browser QA).
+- **Fix (one line + comment):** `target.isAlive = false;` before `endGame` in
+  the Hitler branch (backend/gameActions.js). Ordering/win logic untouched.
+- **Regression test strengthened** ("win condition 1: executing Hitler"):
+  both scenarios (chancellor-executed p3 AND self-executed p0) now assert
+  `isAlive === false` in the FINAL state, plus an exact alive-count check
+  (6/7) in scenario 1. MUTATION-CHECKED: deleting the fix line makes the test
+  fail with "executed Hitler must be dead in the final state"; restoring it
+  passes — the gap can no longer regress silently.
+- **Verified:** `node --test backend/test/*.test.js` -> 93/93 pass, exit 0
+  (count unchanged; assertions strengthened, not added as new tests).

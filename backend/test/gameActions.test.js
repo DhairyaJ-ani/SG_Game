@@ -456,6 +456,15 @@ test('win condition 1: executing Hitler -> Liberals win immediately', () => {
   assert.equal(game.phase, 'finished');
   assert.equal(game.state, 'finished');
   assert.equal(game.pendingPower, null);
+  // QA gap (verification-001): the win condition fired but the Hitler branch
+  // never cleared isAlive, so the game-over role reveal showed the executed
+  // Hitler as "alive". Pin the flag in the FINAL state, both scenarios.
+  assert.equal(logic.findPlayer(game, 'p3').isAlive, false, 'executed Hitler must be dead in the final state');
+  assert.equal(
+    game.players.filter((p) => p.isAlive).length,
+    6,
+    'exactly one player (Hitler) is dead after the execution',
+  );
   assertTileInvariant(game, 'after hitler_executed win');
 
   // Self-executing Hitler also wins for the Liberals — Hitler must be the
@@ -467,6 +476,7 @@ test('win condition 1: executing Hitler -> Liberals win immediately', () => {
   assert.equal(res2.ok, true);
   assert.equal(res2.winCondition, 'hitler_executed');
   assert.equal(game2.phase, 'finished');
+  assert.equal(logic.findPlayer(game2, 'p0').isAlive, false, 'self-executed Hitler must be dead in the final state');
 });
 
 test('win conditions 3/4: 5 Liberal / 6 Fascist policies enacted', () => {

@@ -559,8 +559,12 @@ function useExecution(game, actorPlayerId, payload) {
   // Self-execution allowed (planner ruling A4).
 
   // Win-condition PRIORITY 1 (SRS): executed player is Hitler -> Liberals win,
-  // game ends immediately.
+  // game ends immediately. The executed Hitler must be marked dead HERE too:
+  // the game-over role reveal serializes isAlive, and QA (verification-001)
+  // caught the executed Hitler showing as "alive" when only the win condition
+  // fired (regression test: "win condition 1: executing Hitler" below).
   if (target.role === 'hitler') {
+    target.isAlive = false;
     game.pendingPower = null;
     return endGame(game, 'liberal', 'hitler_executed');
   }
