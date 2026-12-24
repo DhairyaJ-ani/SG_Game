@@ -18,7 +18,7 @@
    `index.js`, do not discard working pieces (deck/role distribution
    logic is already correct).
 
-2. **bot-ai-001** (Low-Medium risk, fastlane — ollama/qwen4-64k-fastlane)
+2. **bot-ai-001** (Low-Medium risk, fastlane — llamacpp/qwen4-64k-fastlane)
    Implement the bot-controller module per SRS.md's heuristic rules.
    Depends on game-engine-001 existing and reviewed first (bots call
    its internal functions directly).
