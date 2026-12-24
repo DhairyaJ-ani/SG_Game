@@ -384,6 +384,57 @@ test('voting: majority thresholds and failed-election handling', () => {
   assert.equal(res.electionPassed, true, '3-1 passes among 4 alive (3 needed)');
 });
 
+test('rejected nomination: full explicit cycle — fail -> tracker +1 -> presidency skips to next LIVING player -> fresh nomination succeeds', () => {
+  // The fragmentary fail-path assertions above (all players ALIVE, or only
+  // electionPassed checked) never exercise the WHOLE rejected-nomination
+  // chain in one place. This pins it end to end, including the dead-seat
+  // skip in passPresidency/nextLivingIndex on the FAILURE path.
+  // 7 seats; kill the two seats immediately right of the sitting President
+  // so the failure-path rotation MUST skip past them.
+  const game = makeGame({ count: 7, hitler: 6, fascists: [0, 1] });
+  game.players[1].isAlive = false; // right of p0 (the President)
+  game.players[2].isAlive = false;
+  assert.equal(logic.livingCount(game), 5, '5 alive -> 3 ja needed');
+
+  // Round 1: p0 (President) nominates p3; every living player votes NEIN.
+  assert.equal(game.electionTracker, 0);
+  assert.equal(nominate(game, 3).ok, true);
+  const res = voteAll(game, false); // 0-5 among the 5 living -> fails
+  assert.equal(res.ok, true);
+  assert.equal(res.electionPassed, false, '0-5 fails (3 needed)');
+  assert.equal(res.jaCount, 0);
+  assert.equal(res.needed, 3);
+
+  // Tracker +1 (below Chaos), round cleaned up, NO term limits from a failed
+  // election (term limits track the last ELECTED pair — there was none).
+  assert.equal(game.electionTracker, 1, 'failed election: tracker +1');
+  assert.equal(game.phase, 'nominating', 'back to nominating');
+  assert.equal(game.presidentCandidateId, null, 'candidate cleared');
+  assert.equal(game.chancellorId, null, 'chancellor cleared');
+  assert.equal(game.lastElectedPresidentId, null, 'failed election sets no term limits (President)');
+  assert.equal(game.lastElectedChancellorId, null, 'failed election sets no term limits (Chancellor)');
+
+  // The placard SKIPPED the two dead seats (p1, p2) and landed on p3 —
+  // the next LIVING player in seating order after the failed President.
+  assert.equal(game.presidentIndex, 3, 'dead seats skipped on the failure path');
+  assert.equal(logic.effectivePresidentId(game), 'p3', 'placard moved to the next living player');
+
+  // The new President can nominate straight away and the rejected-nomination
+  // cycle recovers cleanly. NOTE: the failed round's ballot flags SURVIVE the
+  // round transition (pinned by the 'fresh ballot per election' test below —
+  // they are only reset by a NEW nomination), so the fresh-ballot check
+  // belongs AFTER the new nomination, not before it.
+  const newPresidentId = logic.effectivePresidentId(game);
+  assert.equal(nominate(game, 4, newPresidentId).ok, true, 'fresh nomination by the new President accepted');
+  assert.equal(game.phase, 'voting');
+  assert.equal(
+    game.players.every((p) => p.hasVoted === false && p.currentVote === null),
+    true,
+    'fresh secret ballot for the new election (stale flags reset by the nomination)',
+  );
+  assertTileInvariant(game, 'after rejected-nomination cycle');
+});
+
 test('voting: fresh ballot per election; vote error suite', () => {
   const game = makeGame({ count: 5, hitler: 4, fascists: [0] });
   assert.equal(nominate(game, 1).ok, true);
