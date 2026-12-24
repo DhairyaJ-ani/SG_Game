@@ -149,9 +149,13 @@ test('trackerMarkerOffset: deltas from the baked START position, 0..2 only', () 
   // monotonic along the rail toward CHAOS
   assert.ok(trackerMarkerOffset(2)[0] > trackerMarkerOffset(1)[0]);
   assert.ok(trackerMarkerOffset(1)[0] > trackerMarkerOffset(0)[0]);
-  // 3 never rests in the payload (applyChaos resets immediately) — must throw
-  assert.throws(() => trackerMarkerOffset(3), /out of range/);
-  assert.throws(() => trackerMarkerOffset(-1), /out of range/);
+  // defensive clamp: the payload never carries these, but a malformed value
+  // degrades to the nearest sane marker position instead of throwing
+  nearVec3(trackerMarkerOffset(3), trackerMarkerOffset(2));
+  nearVec3(trackerMarkerOffset(99), trackerMarkerOffset(2));
+  nearVec3(trackerMarkerOffset(2.7), trackerMarkerOffset(2));
+  nearVec3(trackerMarkerOffset(-1), trackerMarkerOffset(0));
+  nearVec3(trackerMarkerOffset(NaN), trackerMarkerOffset(0));
 });
 
 test('privateCardPositions: symmetric spread above the table center', () => {
@@ -167,8 +171,11 @@ test('privateCardPositions: symmetric spread above the table center', () => {
   near(two[1][0], PRIVATE_CARD_PITCH / 2);
   // floats above the tabletop, below the camera presets' targets' height band
   assert.ok(PRIVATE_CARD_Z > TABLE.topZ);
-  assert.throws(() => privateCardPositions(4), /out of range/);
-  assert.throws(() => privateCardPositions(-1), /out of range/);
+  // defensive clamp: malformed counts degrade to the nearest sane hand size
+  assert.deepEqual(privateCardPositions(4), privateCardPositions(3));
+  assert.deepEqual(privateCardPositions(2.9), privateCardPositions(2));
+  assert.deepEqual(privateCardPositions(-1), []);
+  assert.deepEqual(privateCardPositions(NaN), []);
 });
 
 test('seatTintFor: deterministic per player id, valid hsl() string', () => {

@@ -478,3 +478,32 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   Camera preset numbers are design values (SRS gives framing examples, not
   coordinates) — aesthetic tuning is expected in the browser pass.
 - **Deviations:** none from the authorized preflight.
+
+---
+
+## 2026-12-24 — 3d-scene-integration-001 review fix: defensive clamps in layout.js (LOW severity)
+
+- **Model:** llamacpp/qwen4-64k-fastlane (single-fix dispatch following the
+  independent review of 0efce70).
+- **Task:** review found one LOW-severity consistency issue:
+  `trackerMarkerOffset` / `privateCardPositions` (web/src/three/layout.js)
+  threw on out-of-range inputs while BoardScene.jsx's enacted-tile logic
+  already clamps its counts defensively. Per the fix ruling, both functions
+  now clamp instead of throwing — `Number.isFinite` guard plus
+  `Math.min(Math.max(Math.trunc(...), lo), hi)` to the sane ranges
+  (tracker 0..2, card count 0..3), the same Math.min-style approach as
+  EnactedTiles — so a momentarily malformed payload value degrades to the
+  nearest sane marker position / hand size rather than leaning on the
+  SceneErrorBoundary as a normal path.
+- **Scope:** web/src/three/layout.js + web/test/layout.test.js only (plus
+  this log). Tests updated: the previously-throwing assertions now assert
+  clamped equality (tracker 3/99/2.7 → slot-2 offset, -1/NaN → START;
+  cards 4 → 3-card layout, 2.9 → 2-card, -1/NaN → empty). `tileSlotPosition`
+  intentionally unchanged — its indices are already guarded by the
+  EnactedTiles count clamps.
+- **Verification (all real, exit codes recorded):** `node --test
+  test/*.test.js` → 27/27 pass, exit 0; `npm run build` exit 0 (only the
+  pre-existing three.js chunk-size warning); `npm run lint` exit 0, zero
+  warnings.
+- **Deviations:** none. The 0efce70 browser-QA caveat is unchanged — this
+  fix is pure math with no visual effect on valid payloads.

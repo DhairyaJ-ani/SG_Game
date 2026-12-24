@@ -51,11 +51,19 @@ export const TRACKER_MARKER_X = Object.freeze({ start: -0.130, slot1: -0.045, sl
 // Election-tracker semantics (backend/gameActions.js castVote/applyChaos):
 // the serialized payload only ever carries 0..2 — at 3 the Chaos policy is
 // enacted immediately and the tracker resets to 0, so position 3 never rests.
+// Defensive clamp (same approach as the enacted-tile count clamps in
+// BoardScene.jsx): a momentarily malformed value degrades to the nearest sane
+// marker position instead of throwing — the SceneErrorBoundary is the
+// last-resort net, not the normal path.
+const MARKER_OFFSETS = Object.freeze([
+  0,
+  TRACKER_MARKER_X.slot1 - TRACKER_MARKER_X.start,
+  TRACKER_MARKER_X.slot2 - TRACKER_MARKER_X.start,
+]);
+
 export function trackerMarkerOffset(tracker) {
-  if (tracker === 0) return [0, 0, 0];
-  if (tracker === 1) return [TRACKER_MARKER_X.slot1 - TRACKER_MARKER_X.start, 0, 0];
-  if (tracker === 2) return [TRACKER_MARKER_X.slot2 - TRACKER_MARKER_X.start, 0, 0];
-  throw new Error(`trackerMarkerOffset: electionTracker out of range 0..2: ${tracker}`);
+  const t = Number.isFinite(tracker) ? Math.min(Math.max(Math.trunc(tracker), 0), 2) : 0;
+  return [MARKER_OFFSETS[t], 0, 0];
 }
 
 // Mirrors backend/gameLogic.js powerGroupForPlayerCount (authoritative);
@@ -91,12 +99,13 @@ export function tileSlotPosition(board, i) {
 // above the table center so the legislative camera preset frames them.
 export const PRIVATE_CARD_Z = 0.80;
 export const PRIVATE_CARD_PITCH = 0.10;
+// Defensive clamp (same approach as trackerMarkerOffset): a President hand is
+// 3 cards, a Chancellor hand 2; a malformed count degrades to the nearest
+// sane hand size instead of throwing.
 export function privateCardPositions(count) {
-  if (!Number.isInteger(count) || count < 0 || count > 3) {
-    throw new Error(`privateCardPositions: card count out of range 0..3: ${count}`);
-  }
-  return Array.from({ length: count }, (_, i) => [
-    (i - (count - 1) / 2) * PRIVATE_CARD_PITCH,
+  const n = Number.isFinite(count) ? Math.min(Math.max(Math.trunc(count), 0), 3) : 0;
+  return Array.from({ length: n }, (_, i) => [
+    (i - (n - 1) / 2) * PRIVATE_CARD_PITCH,
     0,
     PRIVATE_CARD_Z,
   ]);
