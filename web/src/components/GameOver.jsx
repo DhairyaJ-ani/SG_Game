@@ -2,10 +2,24 @@
 // game_over event (every player's role is public at game end, per SRS/STS).
 // The final game_update (phase='finished') arrives just before game_over, so
 // handle the brief window where the reveal payload has not landed yet.
+import { useState } from 'react';
 import { WIN_CONDITION_LABELS } from '../rules';
 
 export default function GameOver({ game }) {
-  const { state, gameOver, meId } = game;
+  const { state, gameOver, meId, emit } = game;
+  const [rematching, setRematching] = useState(false);
+
+  // Rematch (2026-12-24 user-requested): request a fresh 'waiting' game with
+  // the SAME players/room. On success the server broadcasts game_update with
+  // phase='waiting', which re-renders the Lobby — nothing else to do here.
+  // Rejections arrive as private game_error banners via useGame's listener
+  // (same convention as Lobby's start/addBot).
+  const rematch = async () => {
+    if (rematching) return;
+    setRematching(true);
+    await emit('request_rematch', {});
+    setRematching(false);
+  };
 
   if (!gameOver) {
     return (
@@ -53,9 +67,12 @@ export default function GameOver({ game }) {
           ))}
         </tbody>
       </table>
+      <button onClick={rematch} disabled={rematching}>
+        {rematching ? 'Starting rematch…' : 'Rematch (same players)'}
+      </button>
       <p className="muted small">
-        Start a new game by opening a new room code (finished games cannot be
-        restarted).
+        Rematch replays with the same room and players (needs 5–10); otherwise
+        open a new room code.
       </p>
     </section>
   );

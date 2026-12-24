@@ -295,3 +295,82 @@ test('empty-room GC: an all-bot game mid-play is deleted cleanly once every sock
     process.removeListener('unhandledRejection', onRejection);
   }
 });
+// ============================================================================
+// Item 2: request_rematch through the REAL dispatch layer (index.js wiring)
+// ============================================================================
+
+// Put the room's game into a dirty FINISHED state directly in the store (the
+// dispatch layer reads whatever the store returns — same as a real game that
+// just ended).
+function forceFinished(store, roomId, count) {
+  const game = store._games.get(roomId);
+  assert.ok(game, 'game must exist before forcing finished');
+  game.phase = 'finished';
+  game.state = 'finished';
+  game.winner = 'liberal';
+  game.winCondition = 'liberal_policies';
+  game.liberalPolicies = 5;
+  game.fascistPolicies = 3;
+  game.vetoUnlocked = true;
+  game.players.forEach((p) => { p.role = 'fascist'; p.isAlive = false; p.hasVoted = true; p.currentVote = 'nein'; });
+  game.players[0].isAlive = true; // keep at least one "alive" for realism
+}
+
+test('request_rematch: full round-trip through the socket layer — finished -> rematch -> waiting -> start_game, and rejection while in progress', async () => {
+  const io = createFakeIo();
+  const errors = [];
+  const store = createMemoryStore();
+  attach(io, store, errors);
+
+  const sockets = [];
+  for (let i = 0; i < 5; i++) {
+    sockets.push(await joinHuman(io, 'rematch', `p${i}`));
+  }
+  assert.ok(store._games.has('rematch'), 'game created on first join');
+
+  // --- happy path: finished game rematches to a fresh waiting state ---
+  forceFinished(store, 'rematch', 5);
+  const res = await send(sockets[0], 'request_rematch', {});
+  assert.equal(res.response.ok, true, `rematch ack: ${JSON.stringify(res.response)}`);
+  const after = store._games.get('rematch');
+  assert.equal(after.phase, 'waiting', 'phase reset to waiting');
+  assert.equal(after.deck.length, 17, 'fresh deck');
+  assert.deepEqual(after.discard, [], 'discard cleared');
+  assert.equal(after.winner, null, 'winner cleared');
+  assert.equal(after.players.length, 5, 'roster kept');
+  assert.ok(after.players.every((p) => p.role === null && p.isAlive === true), 'per-player state cleared');
+
+  // --- the EXISTING start_game flow then works unchanged ---
+  const start = await send(sockets[0], 'start_game', {});
+  assert.equal(start.response.ok, true, `start_game after rematch: ${JSON.stringify(start.response)}`);
+  assert.equal(store._games.get('rematch').phase, 'nominating');
+
+  // --- rejection path: rematch mid-game is refused, game untouched ---
+  const before = structuredClone(store._games.get('rematch'));
+  const rej = await send(sockets[0], 'request_rematch', {});
+  assert.equal(rej.response.ok, false, 'rematch must be rejected mid-game');
+  assert.equal(rej.response.code, 'WRONG_PHASE');
+  assert.deepEqual(store._games.get('rematch'), before, 'game byte-identical on rejection');
+  assert.deepEqual(errors, [], 'no internal errors');
+});
+
+test('request_rematch: a finished game below 5 players is rejected at the socket layer with a clear message', async () => {
+  const io = createFakeIo();
+  const errors = [];
+  const store = createMemoryStore();
+  attach(io, store, errors);
+
+  const sockets = [];
+  for (let i = 0; i < 5; i++) {
+    sockets.push(await joinHuman(io, 'rematch-small', `p${i}`));
+  }
+  forceFinished(store, 'rematch-small', 5);
+  store._games.get('rematch-small').players.pop(); // roster dropped below 5 since the game ended
+
+  const rej = await send(sockets[0], 'request_rematch', {});
+  assert.equal(rej.response.ok, false, 'below-5 rematch must be rejected');
+  assert.equal(rej.response.code, 'WRONG_PHASE');
+  assert.match(rej.response.message, /5-10/);
+  assert.equal(store._games.get('rematch-small').phase, 'finished', 'game stays finished on rejection');
+  assert.deepEqual(errors, [], 'no internal errors');
+});

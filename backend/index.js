@@ -136,6 +136,7 @@ function attachSocketHandlers(io, store, options = {}) {
   // turns dispatch through the SAME functions real socket events call).
   const actions = {
     start_game: gameActions.startGame,
+    request_rematch: gameActions.requestRematch,
     nominate_chancellor: gameActions.nominateChancellor,
     cast_vote: gameActions.castVote,
     president_discard: gameActions.presidentDiscard,
