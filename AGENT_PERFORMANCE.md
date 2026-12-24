@@ -1022,3 +1022,130 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
 
 ### ⚠ DISCOVERY — session-reuse inference slowdown (flagged by planner/user, 2026-12-24)
 Reusing the same long-lived implementer session across many consecutive dispatches causes severe inference slowdown over time (observed: ~198s response time for a trivial 10-token request after this session handled ~15+ consecutive work orders, likely due to accumulated context length against the model's context window; GPU/VRAM near-maxed). **RULE: for future projects/sessions, start a fresh implementer session for each new major work order or every few dispatches, rather than indefinitely reusing one session, to avoid this degradation.** The remaining backlog (work order items A/B/C above) was therefore handed to a FRESH session on 2026-12-24.
+
+---
+
+## 2026-12-24 — WORK ORDER A/B/C EXECUTED (fresh session): board artwork, rejected-nomination test, powers confirmation
+
+### Commits delivered (branch agent/game-engine-001, oldest -> newest)
+1. `a3ca6ea` — item A: real board artwork as decal textures replacing text3d labels.
+   - Textures pre-processed ONCE with PIL (script not committed) from
+     assets/Boards/ into public/textures/: board_liberal.jpg (2048x680,
+     full Board_Liberal.jpg rotated 90 CW) + board_fascist_{5_6,7_8,9_10}.jpg
+     (2048x~270 strips, Board_Facist.jpg split into equal thirds, each
+     rotated 90 CW). Column split = planner decision: col1 x[0,343)=9-10,
+     col2 x[343,686)=7-8, col3 x[686,1030)=5-6 (left to right); one pixel
+     probe (strip x850-950/y250-350: mean_lum 168.2, dark_frac 0.0 vs
+     content-ref 224.7/0.002) was consistent with the default order —
+     committed to per the planner STOP directive, no further analysis.
+   - artwork.js: BOARD_TEXTURE_PATHS + BOARD_ARTWORK_Z=0.0163 (0.3mm above
+     the 0.016 slab top; same no-z-fighting idea as TILE_ARTWORK_Z).
+   - models.js: useBoardArtwork() contain-fits each image into BOARD_SIZES
+     (aspect preserved, never stretched); preloadAllModels() warms all four.
+   - BoardScene.jsx BoardSlab renders the decal and DELIBERATELY stops
+     rendering the .sculta text3d labels node (render-time bypass; GLB +
+     glbContract manifest unchanged — labels node still exists in the GLB).
+   - layout.js + layout.test.js: tileSlotPosition values DELIBERATELY
+     UNCHANGED — anchored to the physical recess geometry (.sculta hard
+     constraints, glbContract-pinned). Artwork-vs-slot alignment is
+     APPROXIMATE (printed track pixel position never measured; planner cut
+     pixel analysis). A screenshot review should confirm tiles read as
+     sitting in the printed slots and fine-tune pitch/offset or decal
+     placement if not.
+   - glbContract.test.js: +2 contract tests (textures exist + JPEG magic;
+     decal z just above slab top + contain-fit never stretches).
+   - Verification: cd web && node --test test/*.test.js -> 57/57 pass
+     (55 baseline + 2 new), exit 0; npm run build -> exit 0 (620 modules,
+     278ms; chunk-size warning is pre-existing/expected); npm run lint ->
+     exit 0 (oxlint clean).
+2. `3e7d23b` — item B: explicit rejected-nomination end-to-end test in
+   backend/test/gameActions.test.js ('rejected nomination: full explicit
+   cycle'). Covers the whole chain in one place: 7 seats with the two
+   seats right of the President executed, unanimous nein (0-5 among 5
+   living) -> electionPassed=false, tracker 0->1, phase back to
+   nominating, candidate/chancellor cleared, no term limits set by a
+   failed election, presidentIndex SKIPS the dead seats (p1,p2) to p3
+   (next living), fresh nomination by p3 accepted with a clean secret
+   ballot. Previously the chain was only covered fragmentarily (the 5p
+   fail-path assertions had all players ALIVE, so the dead-seat skip on
+   the FAILURE path was never exercised). Engine audit while writing it:
+   failure path correct as designed (tallyVotes -> beginNextRound ->
+   passPresidency/nextLivingIndex); ballot flags surviving the round
+   transition until the next nomination is INTENTIONAL and already
+   pinned by the existing 'fresh ballot per election' test (my first
+   draft asserted otherwise and failed — test bug, not engine bug; no
+   engine change per the work order). Verification: node --test
+   backend/test/*.test.js -> 94/94 pass (93 baseline + 1 new), exit 0.
+
+### Item C — executive-powers wiring confirmation (READ-ONLY; no files changed)
+All 4 powers (investigate, special_election, execution, policy_peek) are
+wired end-to-end for all 3 player-count tables. Citations (file:line):
+- Power tables: backend/gameLogic.js:99-103 POWER_TABLE ('5-6': 3=peek,
+  4=exec, 5=exec; '7-8': 2=invest, 3=special, 4=exec, 5=exec; '9-10':
+  1=invest, 2=invest, 3=special, 4=exec, 5=exec); :105-109
+  powerGroupForPlayerCount bounds (<=6 / <=8 / else); :112-115
+  powerForEnactment.
+- Enactment -> pendingPower: backend/gameActions.js:360 recordEnactment
+  (track++, tracker->0, veto unlock at 5th Fascist :237) -> :372-377
+  powerForEnactment lookup + pendingPower set + phase 'executive_action'
+  (blocks next election); :378-384 policy_peek delivers private
+  powerResult (top 3, recipient 'president', deck untouched); :218 Chaos
+  enactments IGNORE powers (pendingPower stays null; pinned by
+  gameActions.test.js:544).
+- Resolution actions: gameActions.js:501-522 useInvestigate (single-use
+  per player :509-510, Hitler reported as party-Fascist only — pinned
+  gameActions.test.js:782, private result recipient 'actor' :522);
+  :525-544 useSpecialElection (self forbidden, target becomes President
+  :541, rotation resumes right-of-CALLER via passPresidency :267-279 —
+  pinned gameActions.test.js:809-877 ruling A3 for success/fail/chaos);
+  :551-577 useExecution (self allowed ruling A4, presidency skips the
+  dead :577, Hitler execution = liberal win — pinned :447-480);
+  :582-587 acknowledgePolicyPeek (deck byte-identical — pinned :918-936).
+- Socket layer: backend/index.js:119-131 event->action map
+  (use_investigate/use_special_election/use_execution/
+  acknowledge_policy_peek :126-129); :252-265 private power_result
+  delivery (peek -> President's socket :258, actor powers -> actor's
+  socket :261, bots logged/skipped :263-265); bots dispatch through the
+  SAME functions (index.js:117-118,154,167; botController.js:136-160
+  plans all 4 powers).
+- Frontend: web/src/components/PhasePanels.jsx:298-302 POWER_EVENT map,
+  :304-352 ExecutiveActionPanel (reads state.pendingPower :308, emits
+  :322-327, peek-ack branch :329-342, unrecognized-power fallback
+  :344-351); App.jsx:66 renders it in the executive_action phase;
+  useGame.js:77 receives private power_result (:33,:155 state);
+  PowerResult.jsx:8-37 renders investigate party + peek cards overlay;
+  PolicyBoard.jsx:30-32 shows the pending-power label.
+- Test coverage of ALL tables: gameActions.test.js:716-748 loops counts
+  5-10 x nth-Fascist 1-5 through real actions asserting the right power
+  (or none); per-power behavioral tests :750-936; botController.test.js
+  :275-318,:405-406 cover all 4 powers for bots. No gap found.
+
+### Known limitations (need real-browser review)
+- Board artwork: the column split AND the 90-CW rotation direction are
+  best-effort defaults from a text-only session (images never viewed;
+  pixel probes only). A screenshot review must confirm: each variant
+  shows the right printed column, art reads upright (not mirrored/
+  rotated), and enacted tiles visually sit in the printed slots (then
+  fine-tune tileSlotPosition / decal placement if not).
+- tileSlotPosition recalibration was deliberately a NO-OP on values
+  (recess-anchored); the "recalibration" is the documented-approximate
+  boundary, per planner decision.
+
+### Housekeeping
+- All 19 .tmp-*.py scratch files (18 planned + .tmp-cols.py from the
+  column check) deleted from the repo root before this commit.
+- Pre-existing NOT-mine files left untouched/uncommitted: ARCHITECTURE.md
+  (modified), ARCHITECTURE.md.bak-llamacpp, opencode.json (untracked).
+
+### OPERATIONAL NOTE (user addendum 2026-12-24, folded into this entry)
+The local dev environment runs the implementer's llama-server (GPU-bound)
+alongside the browser-qa subagent's headless Chromium instance (via
+Playwright MCP) on a single 16GB GPU. Chromium's GPU process holds ~1.4GB
+VRAM even when idle between QA passes, tightening headroom for the model's
+KV cache during long/large-context implementer dispatches. Practice going
+forward: kill the idle Chromium instance
+(`pkill -f "ms-playwright-mcp/mcp-chrome"`) during stretches of
+implementer-only work with no browser-qa planned, and let it relaunch
+naturally the next time a browser-qa dispatch needs it. Freed ~1.4GB VRAM
+in practice (15729MiB -> 14293MiB) with no observed ill effect. Combine
+with the existing fresh-session-per-work-order rule for best GPU headroom.
