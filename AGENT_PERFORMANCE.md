@@ -991,3 +991,34 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   (top-down + low angle) to confirm: seams gone, walnut tone matches the
   reference, legs read proportionate. Wood-grain scale (GRAIN_SCALE=2.6
   tiles/m, ~3.5cm band spacing) is a stylized guess — tunable constant.
+
+---
+
+## 2026-12-24 — SESSION HANDOFF RECORD: full body of work for this long-lived implementer session
+
+### Commits delivered this session (branch agent/game-engine-001, oldest -> newest)
+1. `5476e8d` — backend Hitler-isAlive hotfix (93/93 backend suite).
+2. `43b6717` — camera orbit cone: ORBIT_LIMITS azimuth +/-60deg, maxPolar 75deg via drei CameraControls; 3 pin tests; worst in-plane text rotation 59.23deg < 90deg over 214,171 sampled viewpoints.
+3. `27981d0` — real policy card artwork on 3D tiles: decal planes contain-fit in tile recess (enacted + private hand), pure module web/src/three/artwork.js + useTileArtwork(); textures byte-copied from assets/Policies; +3 contract tests.
+4. `aa18951` — lobby "+ Add Bot": two-step join_room sequence (isBot seat then rebind-back to own username), proven against the real backend dispatch layer with a scratch fake-socket harness; no backend changes; pure nextBotName() + 4 tests.
+5. `08ba294` — mobile responsiveness: first @media breakpoints (640/430px), 44px tap targets, 16px mobile input font, touch-action:none on .scene-layer; gesture topology verified from installed camera-controls + drei Html sources; +5 structural pin tests (suite 50/50 at the time).
+6. `8a120ff` — chair redesign: 4 corner legs + seat slab + upright backrest replaces dumbbell pedestal; volume-overlap joints (compiler WT=ok); bbox [0.34,0.34,0.66] + node seat + material seat_neutral unchanged vs contract.
+7. `13f876b` — table fix (follow-up work order item 4): object-space TRIPLANAR wood grain via pure applyTriplanarPatch() on MeshStandardMaterial (seam-free by construction; woodGrainMaterial(material) API unchanged so BoardScene untouched); warm cherry-walnut tone; legs 0.080 sq piercing tabletop; top_rim bevel 0.009; bbox contract exactly [1.4,0.9,0.745]; +5 mutation-checked triplanar tests (suite 55/55, build 0, lint 0).
+
+### Cross-cutting discoveries from this session (do not re-derive)
+- **Sculta compiler converts mat() color args sRGB -> linear** for glTF baseColorFactor (proven to max err 1.3e-8 by script). Author colors accordingly: e.g. color=(0.56,0.36,0.22) stores (0.274,0.107,0.040) and DISPLAYS as sRGB #8F5C38. Naively authoring linear-looking values double-converts (too dark).
+- Every model GLB's NORMAL bufferView is byte-identical to POSITION (sculta exporter quirk; three.js normalizes -> radial lighting; QA-accepted look). Documented, out of scope, future ticket.
+- Git commands must run from repo ROOT (pathspecs are root-relative; committing from web/ cwd failed once). `git show <rev>:<path> > file` hit a permission gate in this environment; plain `git log` worked.
+- Scratch files live in repo root as `.tmp-*` and are deleted before commit. PIL is available for pixel analysis; numpy/scipy are NOT. Write tool rejects /tmp/opencode (shell redirection works).
+- Text-only session: verify programmatically, never let image bytes into context.
+
+### State at handoff (WIP boundary)
+- Follow-up work order items 1-4 (Add Bot, mobile, chair, table): ALL DONE + committed (above).
+- NEW 3-item work order QUEUED, not yet implemented:
+  (A) board artwork textures from assets/Boards/Board_Liberal.jpg + Board_Facist.jpg replacing text3d labels + tileSlotPosition recalibration — RECONNAISSANCE ONLY, no code written (measured structure noted in the handoff message to the planner; images are portrait 1360x4096 / 1030x2600 with red/blue print, full-height frame lines measured, column-boundary interpretation NOT yet resolved).
+  (B) rejected-nomination explicit test in backend/test/gameActions.test.js — NOT STARTED.
+  (C) executive-powers wiring confirmation (4 powers x 3 player tables, file:line citations, read-only) — NOT STARTED.
+- Verification batteries: web = `cd web && node --test test/*.test.js` (55 tests) + `npm run build` + `npm run lint`; backend = `node --test backend/test/*.test.js` from repo root (93/93 baseline); GLB regen = `npx sculta-3d eval --strict --scene --out web/public/models/X.glb web/assets-src/X.sculta` from repo root.
+
+### ⚠ DISCOVERY — session-reuse inference slowdown (flagged by planner/user, 2026-12-24)
+Reusing the same long-lived implementer session across many consecutive dispatches causes severe inference slowdown over time (observed: ~198s response time for a trivial 10-token request after this session handled ~15+ consecutive work orders, likely due to accumulated context length against the model's context window; GPU/VRAM near-maxed). **RULE: for future projects/sessions, start a fresh implementer session for each new major work order or every few dispatches, rather than indefinitely reusing one session, to avoid this degradation.** The remaining backlog (work order items A/B/C above) was therefore handed to a FRESH session on 2026-12-24.
