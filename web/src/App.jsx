@@ -1,6 +1,13 @@
-// App.jsx — phase-driven router. The server's `phase` field (STS.md enum) is
-// the ONLY thing that decides which screen renders; the client never infers
-// game progress locally.
+// App.jsx — phase-driven router + 3D scene host. The server's `phase` field
+// (STS.md enum) is the ONLY thing that decides which screen renders; the
+// client never infers game progress locally.
+//
+// 3d-scene-integration-001: the react-three-fiber scene (three/Scene.jsx) is
+// a fixed full-screen visual layer BEHIND the DOM UI — every button/text
+// stays in the existing DOM panels (STS.md: overlays stay DOM). The scene is
+// a pure visual mirror of the game_update payload; no game logic lives here.
+import { useEffect } from 'react';
+import { Loader } from '@react-three/drei';
 import { useGame } from './useGame';
 import JoinScreen from './components/JoinScreen';
 import Lobby from './components/Lobby';
@@ -15,10 +22,19 @@ import {
   ExecutiveActionPanel,
 } from './components/PhasePanels';
 import { PHASE_LABELS } from './rules';
+import Scene from './three/Scene';
+import { preloadAllModels } from './three/models';
 
 export default function App() {
   const game = useGame();
   const { state, identity, connection, lastError, meId } = game;
+
+  // Kick off every GLB fetch up front so Suspense resolves before the first
+  // game_update arrives (idempotent — the three.js loader cache dedupes).
+  // Must sit above the early return so hook order is unconditional.
+  useEffect(() => {
+    preloadAllModels();
+  }, []);
 
   // Not joined (or state not yet received) -> join / lobby entry screen.
   if (!identity || !state) {
@@ -57,35 +73,40 @@ export default function App() {
   }
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <span className="brand">Secret Hitler</span>
-        <span className="phase-label">{PHASE_LABELS[state.phase] || state.phase}</span>
-        <span className={`conn conn-${connection}`} title="socket.io connection status">
-          {connection}
-        </span>
-      </header>
+    <>
+      {/* full-screen 3D backdrop (table/boards/seats/tracker); DOM UI floats above */}
+      <Scene state={state} />
+      <Loader />
+      <div className="app">
+        <header className="topbar">
+          <span className="brand">Secret Hitler</span>
+          <span className="phase-label">{PHASE_LABELS[state.phase] || state.phase}</span>
+          <span className={`conn conn-${connection}`} title="socket.io connection status">
+            {connection}
+          </span>
+        </header>
 
-      {state.phase !== 'waiting' && <PolicyBoard state={state} meId={meId} />}
+        {state.phase !== 'waiting' && <PolicyBoard state={state} meId={meId} />}
 
-      {lastError && (
-        <div className="error-banner" role="alert">
-          <strong>{lastError.code || 'error'}</strong>
-          {lastError.event ? ` (${lastError.event})` : ''}: {lastError.message}
-          <button className="close-x" onClick={game.dismissError} aria-label="dismiss">
-            ×
-          </button>
-        </div>
-      )}
+        {lastError && (
+          <div className="error-banner" role="alert">
+            <strong>{lastError.code || 'error'}</strong>
+            {lastError.event ? ` (${lastError.event})` : ''}: {lastError.message}
+            <button className="close-x" onClick={game.dismissError} aria-label="dismiss">
+              ×
+            </button>
+          </div>
+        )}
 
-      <main>{body}</main>
+        <main>{body}</main>
 
-      <PowerResultOverlay game={game} />
+        <PowerResultOverlay game={game} />
 
-      <footer className="footer">
-        room <strong>{state.roomId}</strong> · you are <strong>{me ? me.username : identity.username}</strong>
-        {state.yourRole ? <> · role: <strong className={`role-${state.yourRole}`}>{state.yourRole}</strong></> : null}
-      </footer>
-    </div>
+        <footer className="footer">
+          room <strong>{state.roomId}</strong> · you are <strong>{me ? me.username : identity.username}</strong>
+          {state.yourRole ? <> · role: <strong className={`role-${state.yourRole}`}>{state.yourRole}</strong></> : null}
+        </footer>
+      </div>
+    </>
   );
 }

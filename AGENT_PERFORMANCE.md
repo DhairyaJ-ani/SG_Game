@@ -414,3 +414,67 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   beyond material names, scale relative to the (future) 3D scene, and
   runtime tint behavior (integration task).
 - **Deviations:** none.
+
+---
+
+## 2026-12-24 — 3d-scene-integration-001: 3D scene integration (react-three-fiber + Balatro-style camera)
+
+- **Model:** llamacpp/qwen4-64k-fastlane (Medium-High tier: full preflight →
+  planner authorization cycle completed before any edit; rulings (a),(h),
+  (b)-(g),(i) applied exactly as preflighted, test-renderer skipped).
+- **Task:** wire the 8 sculta-assets-001 GLBs into a react-three-fiber scene,
+  replacing the 2D-only visual layer: table + per-player tinted seats +
+  liberal/fascist policy boards (variant auto-selected by player count,
+  mirroring backend powerGroupForPlayerCount) + election tracker with marker
+  moved per game.electionTracker + holder-only floating private tiles;
+  static per-phase camera presets (drei CameraControls.setLookAt with
+  enableTransition — Balatro-style angled framing) for nomination/voting/
+  legislative zoom/executive/game-over; all buttons/text stay DOM overlays.
+  Data layer untouched (useGame.js / socket.js / rules.js unmodified).
+- **Dependencies (approved install):** three@^0.188.0,
+  @react-three/fiber@^9.8.2, @react-three/drei@^10.7.9 — peer-compatible
+  with installed react 19.3.1 / vite 8.4.5; no tween lib needed (CameraControls
+  smoothTime handles phase glides). react pin left at ^19.3.1 per ruling (h).
+- **Key integration facts (verified read-only before coding):** Sculta GLB
+  node transforms carry NO rotation — geometry is Z-up as-is while three.js
+  is Y-up → single scene-root group rotation-x=-PI/2 wraps everything (all
+  layout math stays in the asset frame, node-testable); useGLTF caches per
+  URL → zero re-fetch on game_update; serializeGameStateFor already gates
+  presidentCards/chancellorCards per recipient → rendering what exists leaks
+  nothing; electionTracker payload only ever 0..2 (Chaos resets immediately —
+  marker positions are {START, slot1, slot2} = x-offsets {0, +0.085, +0.170}
+  from the baked START position).
+- **Files:** new web/src/three/{Scene.jsx,BoardScene.jsx,models.js,layout.js,
+  cameraPresets.js} (layout/cameraPresets are pure functions with no three/
+  React imports — node-testable by design), web/test/{layout,cameraPresets,
+  glbContract}.test.js (node:test, no framework deps); modified web/src/
+  App.jsx (scene host + model preload + pointer-transparent .app layer so
+  orbit gestures reach the canvas), PolicyBoard.jsx (slimmed to DOM status
+  strip — slot tracks now live on the 3D boards), index.css (scene layer,
+  seat tags, pointer-events rules), package.json + lockfile (3 deps).
+  Untouched: backend/, useGame.js, socket.js, rules.js, the .sculta scripts,
+  the GLB files.
+- **Verification (all real, exit codes recorded):** npm install exit 0 (0
+  vulnerabilities); `node --test test/*.test.js` → 27/27 pass, exit 0 (seat
+  ring distinct/outside-table/facing-center for N=5..10, power-group boundary
+  mirror, .sculta slot+tracker constant conformance, board fit/gap on the
+  tabletop, private-card spread, deterministic seat tints, preset
+  completeness/finite/angled/south-side, legislative-closer-to-cards, and a
+  GLB contract test parsing all 8 compiled files: exact node names, material
+  names, bounding sizes, watertight+non-manifold flags); `npm run build`
+  exit 0 (613 modules; the >500 kB chunk warning is expected with three.js —
+  warning only); `npm run lint` exit 0 with ZERO warnings (after fixing one
+  unused-var warning the test itself introduced); vite preview + curl →
+  index 200, /models/table.glb 200 (6584 bytes); dist/models/ holds all 8
+  GLBs. The smoke tests caught one real bug during development: seatLayout
+  accepted counts 1..4 → tightened to the game's legal 5..10 range.
+- **NOT verified (explicit — a real browser pass is required before this is
+  considered done):** text-only agent, no browser tooling this session →
+  zero WebGL render checks, zero live-page console-error checks, no
+  confirmation the Balatro-style framing looks right, no visual confirmation
+  of tints / <Html> seat labels / marker positions / private-card float, no
+  phase-transition smoothness check, no live StrictMode dev double-mount
+  check. build/preview/curl prove compilation + serving ONLY, not rendering.
+  Camera preset numbers are design values (SRS gives framing examples, not
+  coordinates) — aesthetic tuning is expected in the browser pass.
+- **Deviations:** none from the authorized preflight.

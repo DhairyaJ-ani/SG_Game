@@ -1,6 +1,6 @@
-/* index.css — minimal functional styling for the 2D scaffold UI.
-   A later task (3d-scene-integration-001) replaces the play area with a 3D
-   scene; these styles are deliberately plain and easy to supersede. */
+/* index.css — functional styling for the UI. Since 3d-scene-integration-001
+   the play area is a full-screen react-three-fiber scene (.scene-layer) with
+   the DOM UI floating above it; see the "3D scene layer" section at the end. */
 
 :root {
   --bg: #14100e;
@@ -395,4 +395,53 @@ button:disabled {
   color: var(--muted);
   font-size: 13px;
   padding-top: 8px;
+}
+
+/* --- 3D scene layer (3d-scene-integration-001) --------------------------------- */
+
+/* The canvas is a fixed, full-screen visual backdrop; the DOM UI (.app)
+   floats above it. .app is pointer-TRANSPARENT so orbit/dolly gestures reach
+   the canvas everywhere except on actual UI elements (which re-enable
+   pointer-events). Fixed overlays (.overlay, z-index 50) already sit above
+   both layers. */
+
+.scene-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+}
+
+.scene-layer canvas {
+  display: block;
+}
+
+.app {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.topbar,
+.policy-board,
+.error-banner,
+.panel,
+.footer,
+.overlay,
+button,
+input {
+  pointer-events: auto;
+}
+
+/* username tags anchored to 3D seats (drei <Html>) — purely decorative; the
+   DOM panels carry the same names with full semantics */
+.seat-tag {
+  pointer-events: none;
+  background: rgba(20, 16, 14, 0.72);
+  border: 1px solid var(--panel-border);
+  color: var(--text);
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  user-select: none;
 }
