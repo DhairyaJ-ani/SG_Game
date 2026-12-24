@@ -865,3 +865,35 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   verified: on-screen appearance (text-only agent) — planner screenshot pass
   should check enacted board tiles + private hand tiles from the legislative
   preset.
+
+---
+
+## 2026-12-24 — Lobby "Add Bot" control (user-requested UI item 1 of 4)
+
+- **Feature:** "+ Add Bot" button in Lobby.jsx (waiting phase, count < 10),
+  alongside Start game in a new .lobby-actions flex row (index.css). Pure
+  name generator nextBotName() in web/src/botName.js — first free Bot1..Bot99,
+  case-insensitive/trimmed collision check vs existing usernames (backend
+  matches EXACT usernames; case-only near-duplicates avoided deliberately).
+  4 node tests (web/test/botName.test.js); suite 41 -> 45.
+- **Backend mechanics (read + proven, NO backend changes):** join_room with
+  isBot:true creates the bot seat (backend/index.js:358-370, bot-ai-001
+  wiring), BUT the socket bind at :373-376 is UNCONDITIONAL — the human's
+  socket gets rebound to the bot, and runAction (:287-299) resolves every
+  action via socket.data.playerId. So the client does the two-step:
+  emit join_room{botName,isBot:true} -> emit join_room{ownUsername} (the
+  "existing players always rebind" path) to restore the binding. Errors:
+  failed acks surface via the existing game_error banner; a failed rebind-back
+  shows an explicit REBIND_FAILED warning. Concurrent double-click on the same
+  BotN is benign (backend dedupes by username; game_update re-renders between
+  clicks).
+- **Verification (scratch, end-to-end against the REAL dispatch layer —
+  createFakeIo/createFakeSocket pattern from localMode.test.js, deleted after
+  the run):** proved (1) the naive single emit DOES steal the binding
+  (socket.data.playerId === bot.id — the problem, asserted), (2) the rebind-
+  back restores the exact stable id, (3) 2 humans + 3 bots via the sequence
+  reach 5 players, start_game ok, phase leaves 'waiting' (bot president auto-
+  nominated via the controller), all bindings intact at the end. Exit 0.
+- **Verified:** web suite 45/45 pass exit 0; build exit 0; lint exit 0. NOT
+  verified: real-browser click-through (text-only agent) — planner should
+  confirm the button flow + bot 🤖 tags in a live lobby.

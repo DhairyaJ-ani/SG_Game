@@ -148,6 +148,18 @@ button {
   cursor: pointer;
 }
 
+/* Lobby action row: Start game + Add Bot side by side, equal widths.
+   (Narrow-screen stacking handled by the responsive section — item 2 of the
+   2026-12-24 mobile work order.) */
+.lobby-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.lobby-actions button {
+  flex: 1;
+}
+
 button:hover:not(:disabled) {
   background: #4a3b30;
   border-color: var(--accent);
