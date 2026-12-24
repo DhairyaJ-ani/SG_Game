@@ -6,7 +6,7 @@
 // a fixed full-screen visual layer BEHIND the DOM UI — every button/text
 // stays in the existing DOM panels (STS.md: overlays stay DOM). The scene is
 // a pure visual mirror of the game_update payload; no game logic lives here.
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader } from '@react-three/drei';
 import { useGame } from './useGame';
 import JoinScreen from './components/JoinScreen';
@@ -35,6 +35,13 @@ export default function App() {
   useEffect(() => {
     preloadAllModels();
   }, []);
+
+  // UX fix 2026-12-24 (user-requested): the main phase panel covered most of
+  // the 3D table view; the topbar chevron collapses/expands it. Plain
+  // component state — panels stay MOUNTED while hidden (CSS display:none on
+  // <main>), so nothing resets mid-action and the toggle's aria-controls keeps
+  // resolving. Must sit above the early return so hook order is unconditional.
+  const [panelCollapsed, setPanelCollapsed] = useState(false);
 
   // Not joined (or state not yet received) -> join / lobby entry screen.
   if (!identity || !state) {
@@ -84,6 +91,18 @@ export default function App() {
           <span className={`conn conn-${connection}`} title="socket.io connection status">
             {connection}
           </span>
+          {/* collapse/expand the phase panel below; the topbar itself (brand +
+              phase name) doubles as the thin "collapsed bar" — see index.css */}
+          <button
+            className="panel-toggle"
+            onClick={() => setPanelCollapsed((v) => !v)}
+            aria-expanded={!panelCollapsed}
+            aria-controls="phase-panel"
+            aria-label={panelCollapsed ? 'show game panel' : 'hide game panel'}
+            title={panelCollapsed ? 'Show game panel' : 'Hide game panel'}
+          >
+            {panelCollapsed ? '▲' : '▼'}
+          </button>
         </header>
 
         {state.phase !== 'waiting' && <PolicyBoard state={state} meId={meId} />}
@@ -98,7 +117,7 @@ export default function App() {
           </div>
         )}
 
-        <main>{body}</main>
+        <main id="phase-panel" className={panelCollapsed ? 'panel-hidden' : undefined}>{body}</main>
 
         <PowerResultOverlay game={game} />
 
