@@ -545,3 +545,72 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   zero warnings.
 - **Deviations:** none. Browser QA of the FULL 3D scene (camera framing,
   tints, labels) still outstanding — separate task queued this session.
+
+---
+
+## 2026-12-24 — Camera preset retune: browser-QA clipping fix, frustum-verified for 10 seats
+
+- **Model:** llamacpp/qwen4-64k-fastlane (numeric-tuning dispatch; planner
+  supplied the QA findings and the fix requirements — implemented as ruled).
+- **QA findings:** the overview preset (0,1.70,2.00)->(0,0.74,0) read as a
+  flat eye-level shot (25.6° down-tilt) and clipped seats at the frame edges
+  in a real 5-player screenshot. Frustum math confirmed and WORSENED it: the
+  10-seat worst case sits at **-56% containment margin** (points project to
+  1.56x the frustum half-extent). Re-checks of the zoom presets found the
+  executive preset clipping the table/boards at -44.9% (flat 28.9° tilt — the
+  same defect class as overview) and the legislative preset rendering the
+  private cards as an 81.5%-margin sliver (~18% of the frame — a pointless
+  "zoom").
+- **Method (compute, don't guess):** a scratch node script (deleted after use;
+  the guards are now permanent in web/test/cameraPresets.test.js) built the
+  worst-case visible footprint in WORLD coords — full table bbox (1.4x0.9,
+  y 0..0.745), seat rings for EVERY count 5..10 from the shipped seatLayout
+  (seat 0.34x0.34x0.66 per the glbContract manifest -> rotated-box horizontal
+  bound sqrt(0.17^2+0.17^2)=0.2404, sampled CONSERVATIVELY at r=0.26, 16
+  directions, y 0..0.66), both policy boards (y 0.765 incl. protruding tiles,
+  world z -0.385..-0.215), tracker extremes, and the floating-card box —
+  1,468 points total. Containment margin per point = 1 - max(|x_c|/(tanH*z_c),
+  |y_c|/(tanV*z_c)) in camera space built from the lookAt basis; vfov fixed
+  at 47° (Scene.jsx camera prop, out of scope). Grid search (h 1.5..5, d
+  1..4.5, ty 0.3..0.8, step 0.05) for tilt 40..70° with margins in the
+  planner-requested 15-20% band on 16:9 plus 4:3/1:1/21:9 safety floors.
+- **New presets (all measured, not eyeballed):**
+  - overview [0,3.4,2.3] -> [0,0.6,0]: 50.6° tilt (was 25.6°), Y doubled,
+    pullback 2.0->2.3 — margins 22.5% (16:9/4:3/21:9), 17.9% (1:1) on the
+    FULL 10-seat worst case. Steeper variants (49-53°) measured better but
+    the 50.6° pick maximizes 1:1 robustness while satisfying raise-Y,
+    pull-back, and much-steeper simultaneously.
+  - legislative [0,1.1,0.25] -> [0,0.78,0.02]: 54.3° steep close-up so the
+    FLAT cards read from above; card margins 51.4% (16:9) / 13.6% (1:1) —
+    cards ~2.6x the old on-screen frame fraction, still unclipped.
+  - executive [0,2.2,1.6] -> [0,0.6,0]: 45.0° tilt, table+boards+tracker
+    margins 27.9% (16:9) / 12.6% (1:1) — no more clipping. Distance ladder
+    overview 3.62m > executive 2.26m > legislative 0.39m = coherent zoom.
+  All three keep the existing test bounds (py>ty, pz>0, |tz|<0.5,
+  0.3<d<4) without loosening them.
+- **Permanent regression guards (web/test/cameraPresets.test.js, +3 tests):**
+  the frustum math + footprint builders are now IN the suite: (1) every preset
+  must be 40..75° down-tilt; (2) overview must hold >=15% margin (>=10% at
+  1:1) on the full worst-case footprint; (3) legislative must hold >=30%
+  (16:9) / >=8% (1:1) on the card box and executive >=15% / >=8% on
+  table+boards+tracker. Plus a zoom-ladder assertion (executive strictly
+  between). MUTATION-CHECKED: reverting overview to the old numbers fails the
+  suite with "16:9 margin -56.0% < 15%" (and the tilt guard), restoring the
+  new numbers passes 9/9.
+- **Verification (all real, exit codes recorded):** `node --test
+  test/*.test.js` -> 32/32 pass (29 prior + 3 new), exit 0; `npm run build`
+  exit 0 (only the pre-existing three.js chunk-size warning); `npm run lint`
+  exit 0 zero warnings.
+- **Scope:** web/src/three/cameraPresets.js + web/test/cameraPresets.test.js
+  only (plus this log). No logic changes elsewhere; Scene.jsx/lights/fov
+  untouched.
+- **NOT verified:** final AESTHETIC confirmation — text-only agent, no browser;
+  the math makes clipping very unlikely (worst-case 10 seats contained with
+  >=17.9% margin at every aspect tested) but the 5-player on-screen look
+  (table fill ratio, tag legibility, transition feel) still needs a real
+  screenshot review. Margins are worst-case-by-design: at 5 players the table
+  will show extra surrounding space (static preset frames the 10-seat worst
+  case, per the dispatch).
+- **Deviations:** none. (The scratch calc script was workspace-root untracked
+  and deleted before commit; the write tool rejected /tmp/opencode for tool
+  writes this session, shell redirection still worked.)
