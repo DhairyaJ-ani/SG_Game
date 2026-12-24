@@ -1,0 +1,34 @@
+# table.sculta — Secret Hitler game table (STS.md "3D asset pipeline" minimum asset #1)
+#
+# Compile: npx sculta-3d eval --strict --scene --out web/public/models/table.glb web/assets-src/table.sculta
+#
+# Conventions: meters, Z-up. FLOOR-REFERENCED: legs start at z=0, tabletop
+# surface at z=0.745 (all other assets are bottom-at-z=0 and get placed ON the
+# tabletop by 3d-scene-integration-001). Single watertight part named "table".
+# Color is a neutral wood-brown placeholder; runtime may tint.
+#
+# 2026-12-24 visual-polish pass (planner-approved task 6):
+#   - top_rim bevel softens the tabletop edge — the "rough/worn edges" item;
+#   - roughness 0.5 -> 0.68: worn wood, not semi-gloss;
+#   - unwrap() emits real glTF UVs (LSCM + atlas pack). NOTE: the runtime
+#     wood grain (woodTexture.js) is TRIPLANAR (object-space, seam-free) and
+#     no longer samples UVs — unwrap() is kept so the TEXCOORD_0 contract pin
+#     keeps guarding the geometry.
+#
+# 2026-12-24 follow-up work order item 4 (match reference imagery):
+#   - baseColor warmed to a warm cherry-walnut: authored (0.56,0.36,0.22) in
+#     mat() — VERIFIED (max err 1.3e-8, script-checked) that sculta converts
+#     mat() color args sRGB->linear, so this stores linear (0.274,0.107,0.040)
+#     and DISPLAYS as sRGB(143,92,56) #8F5C38. (The old (0.42,0.28,0.17)
+#     displayed as #6B472B, a flatter medium brown — the "not walnut enough"
+#     QA note.)
+#   - legs 0.070 -> 0.080 square section (thickness:height 1:9.3, still
+#     realistic) and extended z 0..0.720 so they PIERCE 0.020 into the
+#     tabletop (volume-overlap union instead of face contact);
+#   - top_rim bevel 0.006 -> 0.009 (slightly softer, more visible edge
+#     highlight). Bbox stays exactly 1.4 x 0.9 x 0.745 (contract unchanged).
+
+table = box(1.40, 0.90, 0.045, z0=0.700) | bevel(vertical, 0.020) | bevel(top_rim, 0.009)
+table = table | add(box(1.26, 0.76, 0.090, z0=0.610))
+table = table | add([box(0.080, 0.080, 0.720, at=(sx * 0.600, sy * 0.350, 0.360)) for (sx, sy) in [(-1, -1), (-1, 1), (1, -1), (1, 1)]])
+table = table | mat("wood", color=(0.56, 0.36, 0.22), roughness=0.68) | unwrap()

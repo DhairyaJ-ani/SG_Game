@@ -1,0 +1,13 @@
+# policy_tile.sculta — generic policy tile mesh (STS.md minimum asset #6).
+#
+# Compile: npx sculta-3d eval --strict --scene --out web/public/models/policy_tile.glb web/assets-src/policy_tile.sculta
+#
+# Conventions: meters, Z-up, bottom at z=0. Real-tile scale 7x9 cm, 8 mm thick.
+# ONE mesh reused for both Liberal and Fascist tiles — the party identity is a
+# runtime tint/texture, never baked here. Recessed top panel gives a card-like
+# read under any tint. Neutral light-gray placeholder material.
+# Single watertight part named "policy_tile".
+
+policy_tile = box(0.070, 0.090, 0.008, z0=0) | bevel(vertical, 0.004)
+policy_tile = policy_tile | cut(box(0.058, 0.078, 0.004, at=(0, 0, 0.007)))
+policy_tile = policy_tile | mat("tile_neutral", color=(0.82, 0.82, 0.84))

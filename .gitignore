@@ -41,3 +41,11 @@ yarn-error.*
 /android
 
 .env
+
+# stray QA screenshots dropped at the REPO ROOT only (browser-qa session
+# leftovers — never meant to be committed). Patterns are ROOT-ANCHORED
+# (leading slash): images in subdirectories (web/public/, assets/,
+# web/assets-src/, web/test fixtures, ...) stay tracked as before.
+/*.png
+/*.jpg
+/*.jpeg

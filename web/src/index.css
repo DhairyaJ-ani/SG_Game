@@ -1,0 +1,667 @@
+/* index.css — functional styling for the UI. Since 3d-scene-integration-001
+   the play area is a full-screen react-three-fiber scene (.scene-layer) with
+   the DOM UI floating above it; see the "3D scene layer" section at the end. */
+
+:root {
+  --bg: #14100e;
+  --panel: #221b17;
+  --panel-border: #3a2e26;
+  --text: #e8ded2;
+  --muted: #a89880;
+  --liberal: #4a90d9;
+  --fascist: #c0392b;
+  --accent: #d9a441;
+  --error: #e74c3c;
+  --ok: #2ecc71;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  min-height: 100vh;
+}
+
+.app {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 12px 16px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100vh;
+}
+
+.join-app {
+  justify-content: center;
+}
+
+/* --- top bar ------------------------------------------------------------- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+}
+
+.brand {
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--accent);
+}
+
+.phase-label {
+  flex: 1;
+  text-align: center;
+  font-weight: 600;
+}
+
+.conn {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: #333;
+  color: var(--muted);
+}
+
+.conn-connected { background: #1e4620; color: var(--ok); }
+.conn-error, .conn-disconnected { background: #4a1e1e; color: var(--error); }
+
+/* --- panels --------------------------------------------------------------- */
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.panel h1, .panel h2, .panel h3 {
+  margin: 0;
+}
+
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+
+.room-code {
+  font-family: monospace;
+  font-size: 1.1em;
+  color: var(--accent);
+}
+
+/* --- join form ------------------------------------------------------------- */
+
+.join-panel {
+  max-width: 420px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.join-panel h1 {
+  color: var(--accent);
+  text-align: center;
+}
+
+.join-panel label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+input {
+  background: #1a1512;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 8px 10px;
+  font-size: 15px;
+}
+
+input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* --- buttons ---------------------------------------------------------------- */
+
+button {
+  background: #3a2e26;
+  color: var(--text);
+  border: 1px solid #55463a;
+  border-radius: 6px;
+  padding: 8px 14px;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+/* Lobby action row: Start game + Add Bot side by side, equal widths.
+   (Narrow-screen stacking handled by the responsive section — item 2 of the
+   2026-12-24 mobile work order.) */
+.lobby-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.lobby-actions button {
+  flex: 1;
+}
+
+button:hover:not(:disabled) {
+  background: #4a3b30;
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.button-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.vote-buttons {
+  display: flex;
+  gap: 12px;
+}
+
+.vote-buttons .ja {
+  background: #1e4620;
+  border-color: #2e6e34;
+  font-weight: 700;
+  min-width: 110px;
+}
+
+.vote-buttons .nein {
+  background: #4a1e1e;
+  border-color: #6e2e2e;
+  font-weight: 700;
+  min-width: 110px;
+}
+
+/* --- policy board ----------------------------------------------------------- */
+
+.policy-board {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 10px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  font-size: 14px;
+}
+
+.track {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.track-label { font-weight: 600; }
+.track-count { color: var(--muted); }
+
+.slots {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.slot {
+  width: 18px;
+  height: 24px;
+  border-radius: 3px;
+  border: 1px solid #55463a;
+  background: #1a1512;
+  display: inline-block;
+}
+
+.slot.liberal.filled { background: var(--liberal); border-color: var(--liberal); }
+.slot.fascist.filled { background: var(--fascist); border-color: var(--fascist); }
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  color: var(--muted);
+}
+
+.badge {
+  background: #33291f;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  border-radius: 10px;
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+/* --- policy cards ------------------------------------------------------------- */
+
+.card-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.policy-card {
+  width: 90px;
+  height: 130px;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 15px;
+  border: 2px solid;
+  cursor: pointer;
+}
+
+.policy-card.liberal {
+  background: var(--liberal);
+  border-color: #7ab3e8;
+  color: #06263f;
+}
+
+.policy-card.fascist {
+  background: var(--fascist);
+  border-color: #e07a6d;
+  color: #2e0a06;
+}
+
+.policy-card.static {
+  cursor: default;
+}
+
+/* --- player lists ---------------------------------------------------------------- */
+
+.player-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.player-list li {
+  background: #1a1512;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+/* --- veto ------------------------------------------------------------------------ */
+
+.veto-box {
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 10px 14px;
+  background: #2a2118;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* --- errors ------------------------------------------------------------------------- */
+
+.error-banner {
+  background: #4a1e1e;
+  border: 1px solid var(--error);
+  border-radius: 8px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.error-banner .close-x {
+  margin-left: auto;
+  background: transparent;
+  border: none;
+  font-size: 18px;
+  padding: 0 6px;
+}
+
+.error-inline {
+  color: var(--error);
+  font-size: 14px;
+}
+
+/* --- overlays (private power results) ------------------------------------------------- */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+  padding: 16px;
+}
+
+.modal {
+  background: var(--panel);
+  border: 2px solid var(--accent);
+  border-radius: 10px;
+  padding: 20px 24px;
+  max-width: 480px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.modal-buttons {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* --- game over ---------------------------------------------------------------------------- */
+
+.game-over {
+  text-align: center;
+  align-items: center;
+}
+
+.role-liberal { color: var(--liberal); }
+.role-fascist { color: #e07a6d; }
+
+/* revealed-role badge next to a player's name during active play
+   (PhasePanels/Lobby RoleTag; visibility decided server-side, see
+   rules.roleTag — the badge only renders when the entry has `role`) */
+.role-tag {
+  font-size: 0.85em;
+  font-weight: 600;
+  margin-left: 0.35em;
+  white-space: nowrap;
+}
+
+.reveal-table {
+  border-collapse: collapse;
+  width: 100%;
+  max-width: 480px;
+}
+
+.reveal-table th, .reveal-table td {
+  border: 1px solid var(--panel-border);
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.reveal-table th {
+  background: #1a1512;
+  color: var(--muted);
+}
+
+/* --- footer ---------------------------------------------------------------------------- */
+
+.footer {
+  margin-top: auto;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  padding-top: 8px;
+}
+
+/* --- 3D scene layer (3d-scene-integration-001) --------------------------------- */
+
+/* The canvas is a fixed, full-screen visual backdrop; the DOM UI (.app)
+   floats above it. .app is pointer-TRANSPARENT so orbit/dolly gestures reach
+   the canvas everywhere except on actual UI elements (which re-enable
+   pointer-events). Fixed overlays (.overlay, z-index 50) already sit above
+   both layers. */
+
+.scene-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+}
+
+.scene-layer canvas {
+  display: block;
+}
+
+.app {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.topbar,
+.policy-board,
+.error-banner,
+.panel,
+.footer,
+.overlay,
+button,
+input {
+  pointer-events: auto;
+}
+
+/* username tags anchored to 3D seats (drei <Html>) — purely decorative; the
+   DOM panels carry the same names with full semantics */
+.seat-tag {
+  pointer-events: none;
+  background: rgba(20, 16, 14, 0.72);
+  border: 1px solid var(--panel-border);
+  color: var(--text);
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* --- responsive / mobile (2026-12-24 user work order item 2) ------------------
+   Target: 375–430px phones — no horizontal scroll, 44px+ tap targets.
+   Gesture/tap topology (all verified against installed sources, not assumed):
+   - camera-controls sets touch-action:none on its OWN domElement
+     (camera-controls.module.js:1133/1199) with one-finger rotate / two-finger
+     dolly+truck defaults (:670-676) — canvas gestures never fight the browser;
+   - .app is pointer-events:none with interactive elements re-enabled, so taps
+     on DOM buttons work and empty areas fall through to the canvas (touch
+     included — pointer events are unified);
+   - drei <Html> seat-tag wrappers are pointer-events:none (drei Html.js:146
+     + BoardScene.jsx style), so they never block taps;
+   - only .scene-layer opts out of browser scrolling — DOM panels stay
+     scrollable by dragging on themselves.
+   STRUCTURAL verification only (see web/test/mobileCss.test.js): a real
+   mobile-device QA pass by the planner is still required. */
+
+@media (max-width: 640px) {
+  .app {
+    padding: 8px 10px 24px;
+    gap: 10px;
+  }
+
+  /* iOS Safari auto-zooms the page when a focused input has font-size < 16px */
+  input {
+    font-size: 16px;
+    padding: 10px 12px;
+  }
+
+  /* 44px minimum tap targets */
+  button {
+    min-height: 44px;
+    padding: 10px 16px;
+    font-size: 16px;
+  }
+
+  .error-banner .close-x {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+  }
+
+  /* topbar: wrap the connection badge instead of forcing width */
+  .topbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .phase-label {
+    min-width: 0;
+  }
+
+  /* stack action rows (lobby buttons, vote ja/nein, veto ja/nein) */
+  .lobby-actions,
+  .vote-buttons {
+    flex-direction: column;
+  }
+
+  .vote-buttons .ja,
+  .vote-buttons .nein {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .modal-buttons button {
+    flex: 1 1 100%;
+  }
+
+  /* policy hand: cards share the row width instead of fixed 90px columns */
+  .policy-card {
+    flex: 1 1 90px;
+    max-width: 120px;
+  }
+
+  /* long usernames must not push the reveal table past the viewport */
+  .reveal-table th,
+  .reveal-table td {
+    overflow-wrap: anywhere;
+  }
+
+  /* camera gestures belong to the canvas layer; DOM UI on top stays tappable
+     (belt-and-braces on top of camera-controls' own touch-action handling) */
+  .scene-layer {
+    touch-action: none;
+  }
+
+  /* last-resort guard: nothing may create horizontal page scroll */
+  html, body {
+    overflow-x: hidden;
+  }
+}
+
+@media (max-width: 430px) {
+  .panel {
+    padding: 12px 14px;
+  }
+
+  .policy-board {
+    padding: 8px 10px;
+    gap: 8px 12px;
+  }
+
+  /* nomination / power-target grids become single-column */
+  .button-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .join-panel {
+    max-width: none;
+  }
+
+  .modal {
+    padding: 16px;
+  }
+}
+
+/* --- short-viewport compact: JOIN + LOBBY only (2026-12-24 QA finding) ----------
+   Mobile landscape (QA: 844x390) and any viewport <=450px tall: the Join card
+   (~424px) and a 5+ player Lobby (~558px) overflowed the viewport, pushing the
+   Join button / connection status and the Start game button below the fold.
+   HEIGHT-ONLY query (no orientation clause — the defect is viewport HEIGHT;
+   this also covers short desktop windows). Strictly scoped to .join-app /
+   .join-panel and .lobby-panel: the nomination/voting/legislative/executive
+   panels were QA-confirmed fine in landscape and are deliberately NOT touched.
+   Appended LAST so compact values win over the width-query defaults where both
+   apply (e.g. 568x320 SE landscape); input/button FONT-SIZE is never touched
+   here (the iOS 16px zoom floor lives in the width-query section above).
+   Budget (scripted 2026-12-24): join ~283px and lobby ~371px of a 390px
+   viewport — both FIT with margin. KNOWN LIMITATION: chrome (topbar/footer/
+   .app padding) is fixed-px, so viewports below ~360px tall (320px SE
+   landscape) can still scroll slightly in the lobby. */
+@media (max-height: 450px) {
+  /* --- Join screen: tighten the vertical rhythm (~140px saved vs the ~424px card) --- */
+  .join-app {
+    padding-top: 4px;
+    padding-bottom: 8px;
+  }
+
+  .join-panel {
+    padding: 10px 16px;
+    gap: 6px;
+  }
+
+  .join-panel h1 {
+    font-size: 1.3em;
+  }
+
+  /* both the description paragraph and the backend/connection status line */
+  .join-panel p.muted {
+    font-size: 12px;
+    line-height: 1.25;
+  }
+
+  .join-panel label {
+    gap: 2px;
+  }
+
+  /* vertical padding only — font-size deliberately untouched (iOS zoom floor) */
+  .join-panel input {
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+
+  .join-panel button {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  /* --- Lobby: the player list scrolls INSIDE a height-capped container, so the
+     header, room code and Start game / Add Bot stay visible at ANY player count
+     (bounded for 5-10 players — this is why an internal-scroll cap was chosen
+     over a two-column list, which would still grow with seat count) --- */
+  .lobby-panel {
+    padding: 10px 16px;
+    gap: 6px;
+  }
+
+  /* 20vh ~= 78px at a 390px-tall viewport; scales with the viewport */
+  .lobby-panel .player-list {
+    max-height: 20vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    gap: 3px;
+  }
+
+  /* flex-shrink:0 keeps rows at natural height so the CONTAINER scrolls
+     instead of squashing flex items */
+  .lobby-panel .player-list li {
+    padding: 4px 10px;
+    flex-shrink: 0;
+  }
+
+  /* the <5-player waiting hint is non-essential in compact mode — the count
+     line ("N players — 5-10 required to start") stays and conveys the same */
+  .lobby-panel > p.muted.small {
+    display: none;
+  }
+}

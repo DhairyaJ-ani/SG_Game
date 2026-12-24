@@ -1,0 +1,18 @@
+{
+  "mcp": {
+    "servers": {
+      "playwright": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "@playwright/mcp@latest",
+          "--caps=vision,testing,devtools",
+          "--executable-path=/usr/bin/chromium-browser",
+          "--allowed-hosts=localhost,127.0.0.1"
+        ],
+        "codemode": false
+      }
+    }
+  }
+}

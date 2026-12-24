@@ -1,0 +1,22 @@
+# board_liberal.sculta — Liberal policy board / track (STS.md minimum asset #3).
+#
+# Compile: npx sculta-3d eval --strict --scene --out web/public/models/board_liberal.glb web/assets-src/board_liberal.sculta
+#
+# Mirrors the engine: 5 enactment slots, Liberal victory at 5
+# (backend/gameLogic.js checkPolicyVictory: liberalPolicies >= 5). No power
+# markers — the Liberal track grants none.
+#
+# Conventions: meters, Z-up, board bottom at z=0 (placed flat on the tabletop).
+# Slots are 4 mm recesses sized for policy_tile (7x9 cm + clearance); tiles
+# dropped in protrude ~4 mm. Two watertight parts: "board_liberal" (blue slab
+# with recesses) and "board_liberal_labels" (white slot numbers + title).
+
+def slotx(i) = (i - 2) * 0.088
+
+board_liberal = box(0.500, 0.170, 0.016, z0=0) | bevel(vertical, 0.006)
+board_liberal = board_liberal | cut([box(0.076, 0.096, 0.020, at=(slotx(i), 0.010, 0.022)) for i in range(5)])
+board_liberal = board_liberal | mat("liberal_blue", color=(0.16, 0.32, 0.72))
+
+board_liberal_labels = text3d("LIBERAL POLICIES", height=0.014, depth=0.006, at=(0, 0.070, 0.016))
+board_liberal_labels = board_liberal_labels | add([text3d(d, height=0.013, depth=0.006, at=(slotx(i), -0.058, 0.016)) for (i, d) in [(0, "1"), (1, "2"), (2, "3"), (3, "4"), (4, "5")]])
+board_liberal_labels = board_liberal_labels | mat("label_white", color=(0.93, 0.93, 0.95))
