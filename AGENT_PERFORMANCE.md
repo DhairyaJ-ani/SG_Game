@@ -678,3 +678,34 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
 - **Known negligible drift (documented, not changed):** cameraPresets.test.js
   footprints model tracker top at y=0.762 vs actual 0.767 (5mm) and card top
   0.805 vs 0.808 (3mm) — immaterial against >=12.6% frustum margins.
+
+---
+
+## 2026-12-24 — Visual polish A: IBL lighting + subtle postprocessing (planner-approved tasks 4-5)
+
+- **Model:** llamacpp/qwen4-64k-fastlane.
+- **Deps:** `@react-three/postprocessing@3.2.2` + peer `postprocessing@6.39.6`
+  installed. Version friction RESOLVED (not forced): postprocessing 6.39.x
+  peers `three >=0.157 <0.168` at 6.36-6.38 but the whole 6.x line caps below
+  0.188; three was therefore pinned **0.188.0 -> 0.187.0** (only 0.187.x
+  satisfies the peer range while staying on the current minor). `npm ls` clean,
+  0 peer conflicts, 0 vulnerabilities, build+lint+34 tests exit 0 after.
+- **IBL:** drei `<Environment preset="apartment">` (HDRI Haven CDN HDR,
+  environmentIntensity 0.35). This is image-based lighting — the correct
+  real-time stand-in for GI; true path-traced GI is NOT attempted. The flat
+  rig is AUGMENTED, not replaced: ambient 0.75 -> 0.45 so the HDR adds fill
+  instead of doubling it; directionals unchanged as key lights. Per drei docs
+  ("preset ... may fail due to CDN reliance"), the fetch is isolated in its
+  own `EnvironmentErrorBoundary` + Suspense inside the main
+  `SceneErrorBoundary`: a failed/slow HDR degrades to the flat rig, never to
+  a black scene or a dead canvas.
+- **Post chain:** `<EffectComposer multisampling={4}>` with Bloom
+  (intensity 0.35, luminanceThreshold 0.9 — only near-white highlights can
+  glow; nothing in the scene is emissive, so no blowout), ChromaticAberration
+  (offset [0.0008, 0.0005] — subtle), Vignette (offset 0.35, darkness 0.4 —
+  light framing). multisampling 4 (not default 8) halves MSAA cost at dpr<=2.
+  Perf note: three extra fullscreen passes per frame — fine at this poly
+  count; tunable after planner screenshot review.
+- **Verified:** tests 34/34, `vite build` exit 0 (chunk-size warning only —
+  postprocessing adds ~150KB min, expected), oxlint exit 0. NOT verified:
+  actual on-screen look (text-only agent) — needs planner browser pass.
