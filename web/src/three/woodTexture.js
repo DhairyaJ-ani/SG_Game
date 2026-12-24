@@ -1,20 +1,32 @@
 // woodTexture.js — procedural wood-grain map for the table (2026-12-24
-// visual-polish task 6).
+// visual-polish task 6; TRIPLANAR rework in the 2026-12-24 follow-up work
+// order item 4).
 //
 // WHY RUNTIME: the Sculta compiler's mat() takes PBR factors only (color/
 // metallic/roughness/...) — there is no texture or noise slot, and vcolor()
 // bakes gradients/AO ramps, not grain (verified via `sculta spec --topic uv`
 // and `--topic deform`, sculta 0.4.7). So the grain is generated here on a
-// canvas and mapped through the real glTF UVs that table.sculta now emits via
-// unwrap() (LSCM atlas; the regenerated table.glb carries TEXCOORD_0 —
-// glbContract.test.js pins that).
+// canvas.
 //
-// The texture is GRAYSCALE (≈0.72..1.0 luminance) and MULTIPLIES the
-// material's existing wood-brown baseColorFactor, so the grain inherits the
-// authored hue without double-darkening and any future tint still works.
-// Grain streaks run along the texture U axis; because LSCM packs each face
-// (and bevel facet) as its own chart, streak direction varies between table
-// faces — acceptable stylized look, flagged for screenshot review.
+// TRIPLANAR (item 4): the grain used to sample through the glTF UVs emitted
+// by unwrap() — LSCM packs every face/bevel facet as its own chart, and the
+// chart boundaries showed up as DARK UV-SEAM LINES across the tabletop (live
+// QA). The fix is seam-free by construction: sample the grain texture in
+// OBJECT SPACE per axis (x/y/z projections) and blend by |normal|^sharpness.
+// Object space is continuous across the whole mesh, so no chart boundary can
+// ever appear; UVs are no longer used for the grain at all (unwrap() stays in
+// table.sculta purely so the TEXCOORD_0 contract pin keeps guarding the
+// geometry — see glbContract.test.js).
+//
+// Grain direction per projection (texture bands vary along V, streaks along
+// U): x-faces use (pos.z, pos.y), y-faces (pos.z, pos.x) — both keep streaks
+// running VERTICALLY down the legs; z-faces (the top) use (pos.x, pos.y) so
+// streaks run along the table's long (x) axis.
+//
+// The texture is GRAYSCALE (≈0.68..1.0 luminance) and MULTIPLIES the
+// material's baseColorFactor (authored as a warm walnut/cherry brown in
+// table.sculta), so the grain inherits the authored hue without
+// double-darkening and any future tint still works.
 import * as THREE from 'three';
 
 // deterministic PRNG so every client renders the identical table
@@ -86,11 +98,65 @@ export function getWoodGrainTexture() {
   return cached;
 }
 
+// object-space grain frequency: texture tiles per meter. ~2.6 tiles/m puts
+// the ~9 band-cycles per tile at ≈3.5cm spacing — stylized-plausible pores.
+export const GRAIN_SCALE = 2.6;
+// blend sharpness for the |normal| weights; high = projections switch fast at
+// edges (continuity is guaranteed by object space, this only shapes edges).
+export const TRI_SHARPNESS = 6.0;
+
+// PURE shader patch (exported for node unit tests — web/test/triplanarWood
+// .test.js): replaces three.js's UV-based map sampling with object-space
+// triplanar sampling of the SAME `map` uniform. Expects a standard
+// MeshStandardMaterial shader object; mutates vertexShader/fragmentShader
+// strings and adds the uGrainScale uniform.
+export function applyTriplanarPatch(shader) {
+  shader.uniforms.uGrainScale = { value: GRAIN_SCALE };
+  const varyings = `
+    varying vec3 vTriPos;
+    varying vec3 vTriNormal;`;
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>\n${varyings}`)
+    .replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+    vTriPos = position;
+    vTriNormal = normal;`,
+    );
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      '#include <common>',
+      `#include <common>
+    uniform float uGrainScale;${varyings}`,
+    )
+    .replace(
+      '#include <map_fragment>',
+      `#ifdef USE_MAP
+    // seam-free triplanar: per-axis object-space projections blended by
+    // |normal|^sharpness. Swizzles keep leg grain vertical and top grain
+    // along the table's long axis (see file header).
+    vec3 triW = pow(abs(vTriNormal), vec3(${TRI_SHARPNESS.toFixed(1)}));
+    triW /= max(triW.x + triW.y + triW.z, 1e-4);
+    vec4 triX = texture2D(map, vTriPos.zy * uGrainScale);
+    vec4 triY = texture2D(map, vTriPos.zx * uGrainScale);
+    vec4 triZ = texture2D(map, vTriPos.xy * uGrainScale);
+    vec4 triSample = triX * triW.x + triY * triW.y + triZ * triW.z;
+    diffuseColor *= triSample;
+    #endif`,
+    );
+}
+
 // Clone a loaded material and attach the grain map. The clone keeps geometry
 // shared (same pattern as models.js tintedMaterial) and leaves the GLB's own
 // baseColor/roughness intact — the map only modulates them.
 export function woodGrainMaterial(baseMaterial) {
   const m = baseMaterial.clone();
   m.map = getWoodGrainTexture();
+  m.onBeforeCompile = applyTriplanarPatch;
+  // three.js caches compiled programs by material parameters; an
+  // onBeforeCompile that changes shader source MUST supply a matching cache
+  // key or a parameter-identical material without the patch could reuse (or
+  // collide with) this program.
+  m.customProgramCacheKey = () => 'wood-triplanar-v1';
   return m;
 }

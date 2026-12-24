@@ -8,16 +8,27 @@
 # Color is a neutral wood-brown placeholder; runtime may tint.
 #
 # 2026-12-24 visual-polish pass (planner-approved task 6):
-#   - top_rim bevel (0.006) softens the tabletop edge — the "rough/worn
-#     edges" item, done via bevel regeneration (the preferred option) on top
-#     of the existing vertical-edge bevel;
+#   - top_rim bevel softens the tabletop edge — the "rough/worn edges" item;
 #   - roughness 0.5 -> 0.68: worn wood, not semi-gloss;
-#   - unwrap() emits real glTF UVs (LSCM + atlas pack) so the runtime can map
-#     a procedural canvas wood-grain texture (Sculta mat() has no texture/
-#     noise slot, so the grain itself is generated at runtime — see
-#     web/src/three/woodTexture.js). Geometry/bbox/node-name unchanged.
+#   - unwrap() emits real glTF UVs (LSCM + atlas pack). NOTE: the runtime
+#     wood grain (woodTexture.js) is TRIPLANAR (object-space, seam-free) and
+#     no longer samples UVs — unwrap() is kept so the TEXCOORD_0 contract pin
+#     keeps guarding the geometry.
+#
+# 2026-12-24 follow-up work order item 4 (match reference imagery):
+#   - baseColor warmed to a warm cherry-walnut: authored (0.56,0.36,0.22) in
+#     mat() — VERIFIED (max err 1.3e-8, script-checked) that sculta converts
+#     mat() color args sRGB->linear, so this stores linear (0.274,0.107,0.040)
+#     and DISPLAYS as sRGB(143,92,56) #8F5C38. (The old (0.42,0.28,0.17)
+#     displayed as #6B472B, a flatter medium brown — the "not walnut enough"
+#     QA note.)
+#   - legs 0.070 -> 0.080 square section (thickness:height 1:9.3, still
+#     realistic) and extended z 0..0.720 so they PIERCE 0.020 into the
+#     tabletop (volume-overlap union instead of face contact);
+#   - top_rim bevel 0.006 -> 0.009 (slightly softer, more visible edge
+#     highlight). Bbox stays exactly 1.4 x 0.9 x 0.745 (contract unchanged).
 
-table = box(1.40, 0.90, 0.045, z0=0.700) | bevel(vertical, 0.020) | bevel(top_rim, 0.006)
+table = box(1.40, 0.90, 0.045, z0=0.700) | bevel(vertical, 0.020) | bevel(top_rim, 0.009)
 table = table | add(box(1.26, 0.76, 0.090, z0=0.610))
-table = table | add([box(0.070, 0.070, 0.700, at=(sx * 0.600, sy * 0.350, 0.350)) for (sx, sy) in [(-1, -1), (-1, 1), (1, -1), (1, 1)]])
-table = table | mat("wood", color=(0.42, 0.28, 0.17), roughness=0.68) | unwrap()
+table = table | add([box(0.080, 0.080, 0.720, at=(sx * 0.600, sy * 0.350, 0.360)) for (sx, sy) in [(-1, -1), (-1, 1), (1, -1), (1, 1)]])
+table = table | mat("wood", color=(0.56, 0.36, 0.22), roughness=0.68) | unwrap()

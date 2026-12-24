@@ -951,3 +951,43 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
   glbContract 15/15; full suite 50/50; build exit 0; lint exit 0.
 - **NOT verified:** real browser look — planner should screenshot a seat from
   the legislative + game-over presets to confirm it reads as a chair.
+
+---
+
+## 2026-12-24 — Table fix: seam-free triplanar grain + walnut tone + leg/bevel tuning (user work order item 4 of 4)
+
+- **Dark UV-seam lines — root cause + fix:** the grain map sampled through
+  unwrap() LSCM UVs; every chart boundary (35 charts incl. bevel facets) was a
+  discontinuity in the procedural grain = the dark seam lines. Fix is
+  seam-free BY CONSTRUCTION: woodTexture.js now patches MeshStandardMaterial
+  via onBeforeCompile into OBJECT-SPACE TRIPLANAR sampling (per-axis
+  projections pos.zy/pos.zx/pos.xy blended by |normal|^6, normalized with a
+  zero guard, USE_MAP-guarded). Object space is continuous across the mesh,
+  so no chart boundary can appear; UVs are unused for grain. unwrap() is kept
+  in table.sculta so the TEXCOORD_0 contract pin keeps guarding the geometry
+  (pin comment updated accordingly). Grain direction pinned per axis: legs
+  get vertical streaks, tabletop grain runs along the long (x) axis.
+  customProgramCacheKey 'wood-triplanar-v1' added (onBeforeCompile hygiene).
+- **DISCOVERY (mechanically proven, script max err 1.3e-8): the sculta
+  compiler converts mat() color args sRGB -> linear** for baseColorFactor.
+  So the OLD table displayed sRGB(107,71,43) #6B472B, and naively authoring
+  linear-looking values double-converts. Corrected authoring:
+  color=(0.56,0.36,0.22) -> stored (0.274,0.107,0.040) -> DISPLAYS
+  sRGB(143,92,56) #8F5C38, the warm cherry-walnut tone per the reference.
+- **Geometry (bbox contract untouched, exactly [1.4,0.9,0.745]):** legs
+  0.070 -> 0.080 square (thickness:height 1:9.3, realistic) extended to
+  z 0..0.720 so they pierce 0.020 INTO the tabletop (volume-overlap union,
+  robust); top_rim bevel 0.006 -> 0.009 (softer edge highlight). Compiler:
+  WT=ok, parts=1, node/material names unchanged.
+- **Verification:** applyTriplanarPatch is PURE and node-unit-tested
+  (web/test/triplanarWood.test.js, +5 tests: varyings in both stages,
+  object-space writes after begin_vertex, map_fragment REPLACED (no
+  vMapUv sampling survives), exact swizzles, weight math + guards, constant
+  sanity). Mutation-checked: flipping the x-axis swizzle zy->yz fails the
+  suite (1 fail), restoring passes 5/5. Full battery: suite 55/55 exit 0,
+  glbContract 15/15 within it, build exit 0, lint exit 0. Stored
+  baseColorFactor verified in the regenerated GLB = (0.2738,0.1065,0.0397).
+- **NOT verified:** real-browser look — planner should screenshot the table
+  (top-down + low angle) to confirm: seams gone, walnut tone matches the
+  reference, legs read proportionate. Wood-grain scale (GRAIN_SCALE=2.6
+  tiles/m, ~3.5cm band spacing) is a stylized guess — tunable constant.

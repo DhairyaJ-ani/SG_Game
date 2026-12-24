@@ -90,11 +90,13 @@ test('every model file in public/models is covered by the manifest (no drift)', 
   assert.deepEqual(onDisk, Object.keys(MANIFEST).sort());
 });
 
-// The table carries the runtime procedural wood-grain map (woodTexture.js),
-// which needs real UVs — emitted by unwrap() in table.sculta since the
-// 2026-12-24 polish pass. A regeneration that drops the unwrap would render
-// the table with a broken/missing map, so pin TEXCOORD_0 here.
-test('table.glb carries UVs for the runtime wood-grain map', () => {
+// The table emits real UVs via unwrap() in table.sculta (2026-12-24 polish
+// pass). NOTE: since the 2026-12-24 work-order item 4 the runtime wood grain
+// (woodTexture.js) is TRIPLANAR (object-space sampling, seam-free) and no
+// longer reads UVs — unwrap() is deliberately retained so this pin keeps
+// guarding the geometry contract (a regeneration that silently dropped UVs
+// would also signal a sculta-version behavior change worth catching).
+test('table.glb carries UVs (geometry contract; grain map is triplanar)', () => {
   const gltf = readGlbJson(`${MODELS_DIR}table.glb`);
   const node = gltf.nodes.find((n) => n.name === 'table');
   const attrs = gltf.meshes[node.mesh].primitives[0].attributes;
