@@ -10,6 +10,7 @@
 import { useMemo } from 'react';
 import { Html } from '@react-three/drei';
 import { useModel, tintedMaterial, NODE_NAMES } from './models';
+import { woodGrainMaterial } from './woodTexture';
 import {
   TABLE,
   BOARD_PLACEMENT,
@@ -28,7 +29,10 @@ import {
 function Table() {
   const { nodes } = useModel('table');
   const t = nodes[NODE_NAMES.table];
-  return <mesh geometry={t.geometry} material={t.material} />;
+  // procedural wood-grain map over the GLB's own UVs (see woodTexture.js);
+  // cloned once per model load so the shared GLB material stays untouched
+  const material = useMemo(() => woodGrainMaterial(t.material), [t]);
+  return <mesh geometry={t.geometry} material={material} />;
 }
 
 function Seat({ mesh, seat, player }) {

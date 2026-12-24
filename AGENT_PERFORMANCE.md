@@ -709,3 +709,43 @@ Log of agent work per dispatch. Newest entries appended at the bottom.
 - **Verified:** tests 34/34, `vite build` exit 0 (chunk-size warning only —
   postprocessing adds ~150KB min, expected), oxlint exit 0. NOT verified:
   actual on-screen look (text-only agent) — needs planner browser pass.
+
+---
+
+## 2026-12-24 — Visual polish B: procedural wood-grain table + rough edges (task 6)
+
+- **Sculta capability finding (flagged per dispatch):** sculta 0.4.7 `mat()`
+  takes PBR factors only — NO texture/noise slot; `vcolor()` bakes
+  gradients/AO ramps, not grain (`spec --topic uv`/`--topic deform` confirm).
+  => native procedural wood material UNSUPPORTED; the approved fallback (b)
+  runtime canvas grain applies. Bevel IS supported => "rough edges" done via
+  the PREFERRED bevel-regeneration path, not the material substitute.
+- **table.sculta regenerated (only GLB touched):** kept geometry/bbox/node
+  name/material name; added `bevel(top_rim, 0.006)` (softens the tabletop
+  edge — worn look; vertical 0.020 bevel kept), roughness 0.5 -> 0.68 (worn
+  wood, not semi-gloss), and `unwrap()` (LSCM + atlas pack: charts=31,
+  util=66.4%, stretch=1.008, inv=0 — clean) which emits real TEXCOORD_0 +
+  TANGENT so the grain maps correctly instead of needing a projection hack.
+  CLI per file header: `npx sculta-3d eval --strict --scene --out ... `.
+  Compiled WT=ok NM=0 V=72 F=140; extras.sculta.size still [1.4, 0.9, 0.745]
+  (CLI's console bbox print rounds to 0.74 — the GLB accessor max is exactly
+  0.745, contract untouched). glbContract.test.js passes UNMODIFIED except
+  the +1 new test pinning TEXCOORD_0 presence (35/35 suite green).
+- **Runtime grain (web/src/three/woodTexture.js):** 512^2 canvas, seeded
+  mulberry32 PRNG (identical grain on every client), sine-octave fiber wobble
+  + sharpened dark pore lines + tonal mottling + speckle. GRAYSCALE
+  (lum 0.69..1.0, mean 0.898, sd 0.062, 20.5% grain pixels — verified
+  numerically by replicating the pixel loop in node) MULTIPLYING the
+  material's authored brown baseColor, so hue/tinting are preserved and
+  nothing double-darkens. SRGBColorSpace, RepeatWrapping, anisotropy 4,
+  memoized singleton (one upload for app life); BoardScene Table() clones the
+  GLB material once (same pattern as tintedMaterial).
+- **Known cosmetic limits (for screenshot review):** LSCM packs each face/
+  bevel facet as its own chart, so streak direction varies between table
+  faces and grain is discontinuous across chart seams — acceptable stylized
+  look; triplanar mapping would fix it but is over-engineering for v1. The
+  compiler-baked TANGENT is computed in the Y-up frame while models.js
+  rotateX(+90) does not rotate tangents — harmless today (no normal maps in
+  the scene; three.js only reads TANGENT for normal mapping).
+- **Verified:** tests 35/35, build exit 0, lint exit 0. NOT verified: on-screen
+  grain/bevel appearance (text-only agent) — planner browser pass pending.

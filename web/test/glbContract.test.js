@@ -82,6 +82,17 @@ test('every model file in public/models is covered by the manifest (no drift)', 
   assert.deepEqual(onDisk, Object.keys(MANIFEST).sort());
 });
 
+// The table carries the runtime procedural wood-grain map (woodTexture.js),
+// which needs real UVs — emitted by unwrap() in table.sculta since the
+// 2026-12-24 polish pass. A regeneration that drops the unwrap would render
+// the table with a broken/missing map, so pin TEXCOORD_0 here.
+test('table.glb carries UVs for the runtime wood-grain map', () => {
+  const gltf = readGlbJson(`${MODELS_DIR}table.glb`);
+  const node = gltf.nodes.find((n) => n.name === 'table');
+  const attrs = gltf.meshes[node.mesh].primitives[0].attributes;
+  assert.ok(attrs.TEXCOORD_0, 'table.glb primitive missing TEXCOORD_0 (unwrap() dropped from table.sculta?)');
+});
+
 // ---- coordinate-frame contract (added by the 2026-12-24 live-QA fix) -------
 // The MANIFEST sizes above are the SCRIPT frame (meters, Z-up, as authored in
 // web/assets-src/*.sculta — extras.sculta.size is compiler-reported in that
