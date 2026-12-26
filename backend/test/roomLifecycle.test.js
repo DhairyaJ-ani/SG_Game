@@ -9,6 +9,8 @@
 //      within the window cancels the deletion (rebind-by-username intact).
 //   2. request_rematch: a finished game resets to a fresh 'waiting' state with
 //      the SAME players, validated reject-before-mutate.
+//   3. room-code case normalization (2026-12-26 live bug): mixed-cased room
+//      codes must join the SAME room — one normalized key everywhere.
 // Timer determinism follows the established suite pattern (botController.test/
 // socketDispatch.test): near-zero injectable grace via attachSocketHandlers
 // options + real-time sleeps with generous margins — no fake-timer infra.
@@ -567,4 +569,66 @@ test('QA repro: execution -> liberal-policy victory -> rejoin finished room -> r
   assert.equal(g.players.find((p) => p.id === ids[4]).isAlive, true, 'Bot4 alive for the new game');
 
   assert.deepEqual(errors, [], 'no internal errors through the whole QA-repro flow');
+});
+
+// ============================================================================
+// Room-code case normalization (2026-12-26 LIVE bug): iOS Safari auto-
+// capitalizes the first letter of the room-code input (no autoCapitalize
+// attribute), so a mobile user typing "party1" produced "Party1" — and the
+// backend trimmed but never case-normalized, so findGame('Party1') missed
+// and createGame made a SECOND room: two users "in the same room" landed in
+// two different rooms. Fix: ONE funnel — join_room normalizes (trim +
+// lowercase) BEFORE the key feeds the room-lock map, store find/create,
+// socket.data, socket.join, and the GC schedule/cancel maps; every consumer
+// derives from that normalized value. This test pins the invariant.
+// ============================================================================
+
+test('room-code case normalization: mixed-cased codes join the SAME room, GC keys stay consistent, length cap still enforced', async () => {
+  const io = createFakeIo();
+  const errors = [];
+  const store = createMemoryStore();
+  attach(io, store, errors, []);
+
+  // Three spellings of ONE code: capitalized-first, all-lower, padded+upper.
+  const s1 = await joinHuman(io, 'PartyRoom', 'alice');
+  const s2 = await joinHuman(io, 'partyroom', 'bob');
+  const s3 = await joinHuman(io, '  PARTYROOM  ', 'carol');
+
+  // CRITICAL pin: exactly ONE document, under the normalized lowercase key,
+  // with all three players co-located. Pre-fix: three separate rooms
+  // (findGame miss -> createGame per distinct casing).
+  assert.equal(store._games.size, 1, `one room for every casing, got keys: ${JSON.stringify([...store._games.keys()])}`);
+  const doc = store._games.get('partyroom');
+  assert.ok(doc, 'room stored under the normalized lowercase key');
+  assert.equal(doc.roomId, 'partyroom', 'stored document carries the normalized roomId');
+  assert.equal(doc.players.length, 3, 'all three players in the SAME game document');
+  assert.deepEqual(doc.players.map((p) => p.username), ['alice', 'bob', 'carol']);
+
+  // GC key consistency: disconnect-time deletion scheduling/cancelling and
+  // the store delete must all use the SAME normalized key (a casing mismatch
+  // between schedule and cancel would leak or miss deletions).
+  for (const s of [s1, s2, s3]) disconnectSocket(io, s);
+  await flush();
+  await sleep(GRACE_MS + MARGIN_MS);
+  assert.equal(store._games.size, 0, 'room deleted through the normalized key after the grace window');
+  assert.deepEqual(errors, [], 'no internal errors');
+
+  // Length cap still enforced AFTER normalization: the cap measures the
+  // STORED key (post trim+lowercase). 41 chars rejected; exactly-40 mixed-
+  // case accepted and stored under its lowercase key.
+  const io2 = createFakeIo();
+  const store2 = createMemoryStore();
+  attach(io2, store2, [], []);
+  const over = createFakeSocket(io2);
+  io2._connect(over);
+  const resOver = await send(over, 'join_room', { roomId: 'C'.repeat(41), username: 'x' });
+  assert.equal(resOver.response.ok, false, '41-char roomId rejected');
+  assert.equal(resOver.response.code, 'INVALID_PAYLOAD');
+  assert.equal(resOver.response.message, 'roomId too long (max 40 characters)');
+  const exact = createFakeSocket(io2);
+  io2._connect(exact);
+  const resExact = await send(exact, 'join_room', { roomId: 'C'.repeat(39) + 'c', username: 'y' });
+  assert.equal(resExact.response.ok, true, 'exactly-40 mixed-case roomId accepted');
+  assert.ok(store2._games.has('c'.repeat(40)), '40-char mixed-case code stored under its lowercase key');
+  assert.equal(store2._games.size, 1);
 });

@@ -36,6 +36,21 @@ const { createMongooseStore, createMemoryStore } = require('./store');
 // queue drains.
 const roomLocks = new Map();
 
+// Room-key normalization (2026-12-26 LIVE bug fix): a room code is ONE key,
+// but users type it with inconsistent casing — mobile keyboards auto-
+// capitalize the first letter, and "Party1"/"party1" used to become TWO
+// different store keys (two different rooms). trim+lowercase happens in
+// EXACTLY ONE place — normalizeRoomId, called at the top of join_room before
+// the key feeds the room-lock map, store find/create/delete, socket.data,
+// socket.io rooms, and the GC schedule/cancel maps — so every consumer
+// derives from the same normalized value and casing can never drift between
+// schedule/cancel/lookup calls. The 40-char cap is measured on the
+// normalized value (the stored key); lowercasing is length-preserving for
+// ASCII (the room-code alphabet), so cap semantics are unchanged.
+function normalizeRoomId(raw) {
+  return raw.trim().toLowerCase();
+}
+
 function withRoomLock(roomId, fn) {
   const prev = roomLocks.get(roomId) || Promise.resolve();
   const result = prev.then(fn, fn);
@@ -443,11 +458,15 @@ function attachSocketHandlers(io, store, options = {}) {
         const res = { ok: false, code: gameActions.ERR.INVALID_PAYLOAD, message: 'username (string) required' };
         return done(res);
       }
-      const room = roomId.trim();
+      // THE single normalization funnel: everything downstream (lock key,
+      // findGame/createGame, socket.data.roomId, socket.join, GC maps) uses
+      // this normalized value. Client-side lowercasing is convenience only —
+      // the server never trusts client formatting.
+      const room = normalizeRoomId(roomId);
       const name = username.trim();
 
       // Security review (pre-deploy): cap the STORED identifiers — closes the
-      // unbounded-string memory vector. Checked on the TRIMMED value (what
+      // unbounded-string memory vector. Checked on the NORMALIZED value (what
       // gets stored/compared/used as the room key). Frontend inputs already
       // cap at 32 (maxLength); 40 leaves headroom while rejecting
       // pathological payloads.
