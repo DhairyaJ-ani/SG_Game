@@ -1467,3 +1467,57 @@ mid-game, game ended 5 Liberal policies)
   from the repo; both failure paths are now surfaced explicitly regardless.
 - No browser QA in this text-only session; the placeholder-branch button
   placement follows the existing panel conventions.
+
+## 2026-12-26 (bug-fix dispatch): room-code case-insensitivity — live two-rooms bug
+
+### Root cause (confirmed, not hypothesized)
+Two users typing the "same" room code landed in two different rooms. The
+room-code input had NO autoCapitalize attribute — iOS Safari auto-capitalizes
+the first letter by default — so mobile produced "Party1" while desktop
+produced "party1". NO layer ever case-normalized: the backend trimmed only
+(`roomId.trim()`), so `findGame('Party1')` missed and `createGame` created a
+SECOND room. Proven by the new regression test's pre-fix failure output:
+one code's three spellings produced store keys
+["PartyRoom","partyroom","PARTYROOM"] — three separate rooms.
+
+### Fix (defense in depth, single backend funnel)
+- backend/index.js: `normalizeRoomId(raw)` = trim+lowercase, called at the
+  ONE funnel — the top of join_room, before the key feeds withRoomLock,
+  store.findGame/createGame/deleteGame, socket.data.roomId, socket.join,
+  and the GC pendingRoomDeletions schedule/cancel maps. Every consumer
+  derives from that one value — no scattered toLowerCase call sites that
+  could drift. The 40-char cap is measured on the normalized (stored) key;
+  lowercasing is length-preserving for ASCII, cap semantics unchanged
+  (existing boundary test + new post-normalization boundary test pass).
+- web/src/components/JoinScreen.jsx (room-code field ONLY; username keeps
+  default capitalization — display names are exact-match identities):
+  autoCapitalize="none" (OS-level capitalization stopped at the source;
+  "none" chosen over "off" — both are spec-listed no-capitalization states,
+  "none" is the value with the established iOS/React-Native track record),
+  onChange live-lowercases so the field shows exactly what will be sent,
+  and submit sends roomId.trim().toLowerCase() as belt-and-braces. The
+  backend remains authoritative — client formatting is never trusted.
+
+### Test (roomLifecycle.test.js)
+'PartyRoom' + 'partyroom' + '  PARTYROOM  ' joins -> exactly ONE store key
+('partyroom'), stored doc.roomId normalized, all 3 players co-located;
+disconnect-all -> GC deletion still fires through the normalized key
+(schedule/cancel/delete key-consistency); length cap post-normalization:
+41 mixed-case chars rejected with the existing INVALID_PAYLOAD message,
+exactly-40 mixed-case accepted and stored under its lowercase key.
+RED pre-fix (3 rooms for one code) / GREEN post-fix.
+
+### Verification
+- backend `node --test backend/test/*.test.js` -> 109/109 exit 0
+  (108 baseline incl. the pre-existing 40-char cap test + 1 new).
+- web `node --test web/test/*.test.js` -> 61/61 exit 0; build exit 0
+  (212 ms); oxlint exit 0. No new dependencies.
+
+### Known limitations / not verified
+- Browser behavior of autoCapitalize="none" vs "off" not A/B-verified in
+  this text-only session (no iOS device); the backend normalization makes
+  the outcome casing-independent regardless — the frontend attributes are
+  the cosmetic layer (what the user SEES), not the correctness layer.
+- Exotic Unicode where toLowerCase() is not length-preserving (e.g. 'İ')
+  would count as 2 chars against the 40-char cap — the cap still bounds the
+  stored key (correct semantics); room codes are expected to be ASCII.
